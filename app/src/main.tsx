@@ -1,0 +1,14 @@
+import React from "react";
+import ReactDOM from "react-dom/client";
+import "../../design/tokens.css";
+import "./styles/app.css";
+import App from "./App";
+import { initLang } from "./i18n";
+
+initLang();
+
+ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);

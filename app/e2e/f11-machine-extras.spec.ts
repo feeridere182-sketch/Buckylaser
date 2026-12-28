@@ -1,0 +1,110 @@
+// S20 Ajustes da placa, S24 Macros e S25 Minha biblioteca. Só na imitação.
+import { expect, test, type Page } from "@playwright/test";
+import { a11y, connectSim, firstRun, guard, importArt, mock } from "./helpers";
+
+const themes = async (page: Page) => { await a11y(page); await page.emulateMedia({ colorScheme: "dark" }); await a11y(page); await page.emulateMedia({ colorScheme: "light" }); };
+
+test("F11-H3 macro: criar, perguntar antes, rodar e apagar o laser no fim", async ({ page }) => {
+  const g = guard(page);
+  await firstRun(page);
+  await page.getByRole("button", { name: "Macros" }).click();
+  await page.getByRole("button", { name: "Nova macro" }).click();
+  const form = page.getByRole("form", { name: "Macro" });
+  await form.getByLabel("Nome").fill("Trocar peça");
+  const code = form.getByLabel(/^GCode/);
+  await code.fill("$H");
+  await form.getByRole("button", { name: "Guardar" }).click();
+  await expect(form.getByRole("alert")).toContainText("não entram em macros");
+  await code.fill("G90\nG0 X0 Y100");
+  await themes(page);
+  await form.getByRole("button", { name: "Guardar" }).click();
+  const run = page.getByRole("button", { name: "Trocar peça", exact: true });
+  await expect(run).toBeDisabled();
+  await connectSim(page);
+  await run.click();
+  const ask = page.getByRole("dialog");
+  await expect(ask).toContainText("pode mover a cabeça");
+  await expect(ask.getByRole("button", { name: "Cancelar" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect(await mock(page, (m) => m.runLog.slice())).toEqual([]);
+  await run.click();
+  await ask.getByRole("button", { name: "Rodar macro" }).click();
+  expect(await mock(page, (m) => m.runLog.slice())).toEqual(["macro G90 | G0 X0 Y100 | M5 S0"]);
+  await expect(page.getByText("Trabalho concluído.")).toBeVisible({ timeout: 5_000 });
+  // fica guardada; apagar tira
+  await firstRun(page);
+  await page.getByRole("button", { name: "Macros" }).click();
+  await page.getByRole("button", { name: "Editar a macro Trocar peça" }).click();
+  await page.getByRole("form", { name: "Macro" }).getByRole("button", { name: "Apagar" }).click();
+  await expect(page.getByText(/Guarde aqui comandos/)).toBeVisible();
+  g.check();
+});
+
+test("F11-H4 ajustes da placa: lê, explica e só grava depois de confirmar", async ({ page }) => {
+  const g = guard(page);
+  await firstRun(page);
+  await connectSim(page);
+  await page.getByRole("button", { name: "Console" }).click();
+  await page.getByRole("button", { name: "Configurar a placa…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Ajustes da placa" });
+  await expect(dlg.getByText("Modo laser")).toBeVisible();
+  await themes(page);
+  const field = dlg.getByRole("textbox", { name: /^\$110/ }), write = dlg.getByRole("button", { name: "Gravar $110" });
+  await expect(field).toHaveValue("6000.000");
+  await expect(write).toBeDisabled();
+  await field.fill("rápido");
+  await expect(write).toBeDisabled();
+  await field.fill("4500,5");
+  await write.click();
+  const ask = page.getByRole("dialog", { name: /Mandar "\$110=4500.5"/ });
+  await expect(ask).toContainText("de 6000.000 para 4500.5");
+  await a11y(page);
+  await ask.getByRole("button", { name: "Cancelar" }).click();
+  await expect(write).toBeEnabled();
+  await write.click();
+  await ask.getByRole("button", { name: "Gravar na placa" }).click();
+  await expect(field).toHaveValue("4500.5");
+  await expect(write).toBeDisabled();
+  await dlg.getByRole("textbox", { name: /^\$32/ }).fill("0");
+  await dlg.getByRole("button", { name: "Gravar $32" }).click();
+  await expect(page.getByText(/o laser fica aceso quando a cabeça para/)).toBeVisible();
+  g.check();
+});
+
+test("F11-H5 biblioteca: guardar, inserir com as camadas, nome repetido e apagar", async ({ page }) => {
+  const g = guard(page);
+  await firstRun(page);
+  const open = page.getByRole("button", { name: "Biblioteca…" });
+  const dlg = page.getByRole("dialog", { name: "Minha biblioteca" });
+  await open.click();
+  await expect(dlg.getByText("A biblioteca está vazia.")).toBeVisible();
+  await dlg.getByRole("button", { name: "Fechar" }).click();
+  await importArt(page);
+  await open.click();
+  const name = dlg.getByLabel("Guardar a seleção com o nome");
+  await name.fill("Placa");
+  await name.press("Enter");
+  await expect(dlg.getByText("110,0 × 70,0 mm")).toBeVisible();
+  await name.fill("Placa");
+  await name.press("Enter");
+  await expect(dlg.getByRole("alert")).toContainText("Já existe");
+  await themes(page);
+  // as camadas iguais são reaproveitadas
+  await dlg.getByRole("button", { name: "Inserir Placa" }).click();
+  await expect(page.getByText("3 selecionado(s)")).toBeVisible();
+  await page.keyboard.press("Control+s");
+  await expect(page.getByText(/Projeto salvo/)).toBeVisible();
+  const p = await mock(page, (m) => JSON.parse(m.files()["C:/Projetos/projeto.lzp"]) as { layers: unknown[]; shapes: { id: string; layer: number }[] });
+  expect(p.shapes).toHaveLength(6);
+  expect(new Set(p.shapes.map((s) => s.id)).size).toBe(6);
+  expect(p.shapes.slice(3).map((s) => s.layer)).toEqual(p.shapes.slice(0, 3).map((s) => s.layer));
+  await open.click();
+  await dlg.getByLabel("Procurar").fill("zzz");
+  await expect(dlg.getByText("Nada com esse nome.")).toBeVisible();
+  await dlg.getByLabel("Procurar").fill("pla");
+  await dlg.getByRole("button", { name: "Apagar Placa" }).click();
+  await expect(dlg.getByRole("button", { name: "Não" })).toBeFocused();
+  await dlg.getByRole("button", { name: "Apagar", exact: true }).click();
+  await expect(dlg.getByText("A biblioteca está vazia.")).toBeVisible();
+  g.check();
+});

@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissões da janela principal: o núcleo, os diálogos de arquivo, o título da janela e fechar depois de perguntar sobre o que não foi salvo.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "dialog:allow-confirm",
+    "dialog:allow-message",
+    "core:window:allow-set-title",
+    "core:window:allow-destroy"
+  ]
+}

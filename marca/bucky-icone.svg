@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Cachorro salsichinha sobre uma linha de laser</title>
+  <rect width="1024" height="1024" rx="220" fill="#ffe8c4"/>
+  <!-- linha gravada -->
+  <path d="M110 768H914" stroke="#2f6bff" stroke-width="32" stroke-linecap="round"/>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <!-- rabo -->
+    <path d="M160 540C108 508 84 452 92 380" fill="none" stroke="#c8743a" stroke-width="40"/>
+    <!-- patas do lado de lá -->
+    <path d="M290 630V716M706 630V716" stroke="#96502a" stroke-width="70"/>
+    <!-- corpo comprido, peito e pescoço -->
+    <path d="M136 572C136 512 180 484 246 484H570C626 484 654 440 666 370L812 416C812 480 800 526 786 566C768 636 728 670 652 670H242C176 670 136 632 136 572Z" fill="#c8743a"/>
+    <path d="M788 556C774 628 736 660 682 664C706 624 742 588 788 556Z" fill="#f3bd88"/>
+    <!-- patas do lado de cá -->
+    <path d="M206 620V714M622 620V714" stroke="#c8743a" stroke-width="74"/>
+    <path d="M210 718H232M626 718H648" stroke="#f3bd88" stroke-width="62"/>
+    <!-- cabeça e focinho -->
+    <path d="M630 340C630 256 688 208 756 216C808 222 834 256 858 288L952 334C984 352 980 404 940 412L800 432C700 446 630 410 630 340Z" fill="#c8743a"/>
+    <path d="M822 366C866 348 926 344 972 360C974 388 962 408 940 412L812 430C800 404 804 378 822 366Z" fill="#f3bd88"/>
+    <!-- orelha -->
+    <path d="M676 240C614 240 570 306 566 392C564 456 598 492 636 480C690 460 722 382 726 310C728 266 708 240 676 240Z" fill="#7a3d1f"/>
+    <!-- nariz, olho e sorriso -->
+    <ellipse cx="956" cy="342" rx="32" ry="27" fill="#1d1a1a"/>
+    <circle cx="796" cy="296" r="23" fill="#1d1a1a"/>
+    <circle cx="804" cy="288" r="8" fill="#fff"/>
+    <path d="M858 398C884 402 910 396 930 384" fill="none" stroke="#1d1a1a" stroke-width="11"/>
+  </g>
+</svg>

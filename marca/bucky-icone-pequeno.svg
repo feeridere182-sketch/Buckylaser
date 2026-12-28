@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Cabeça de cachorro salsichinha</title>
+  <clipPath id="c"><rect width="1024" height="1024" rx="220"/></clipPath>
+  <rect width="1024" height="1024" rx="220" fill="#ffe8c4"/>
+  <g clip-path="url(#c)"><g transform="translate(-1000 -220) scale(1.95)" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M640 380L800 424C800 500 796 560 780 700H590C640 580 650 470 640 380Z" fill="#c8743a"/>
+    <!-- cabeça e focinho -->
+    <path d="M630 340C630 256 688 208 756 216C808 222 834 256 858 288L952 334C984 352 980 404 940 412L800 432C700 446 630 410 630 340Z" fill="#c8743a"/>
+    <path d="M822 366C866 348 926 344 972 360C974 388 962 408 940 412L812 430C800 404 804 378 822 366Z" fill="#f3bd88"/>
+    <!-- orelha -->
+    <path d="M676 240C614 240 570 306 566 392C564 456 598 492 636 480C690 460 722 382 726 310C728 266 708 240 676 240Z" fill="#7a3d1f"/>
+    <!-- nariz, olho e sorriso -->
+    <ellipse cx="956" cy="342" rx="32" ry="27" fill="#1d1a1a"/>
+    <circle cx="796" cy="296" r="23" fill="#1d1a1a"/>
+    <circle cx="804" cy="288" r="8" fill="#fff"/>
+    <path d="M858 398C884 402 910 396 930 384" fill="none" stroke="#1d1a1a" stroke-width="11"/>
+  </g></g>
+</svg>
