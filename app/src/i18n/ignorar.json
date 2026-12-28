@@ -90,5 +90,6 @@
  "\\r\nGrbl 1.1h ['$' for help]\\r",
  "[MSG:'$H'|'$X' to unlock]\\r",
  "[medida] importar imagem: {0} KB, {1} × {2} px, {3}",
- "[medida] traçar imagem: {0} contornos, {1}"
+ "[medida] traçar imagem: {0} contornos, {1}",
+ "Bucky Laser {0}"
 ]

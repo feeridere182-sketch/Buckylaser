@@ -64,4 +64,4 @@ Translations live in `app/src/i18n/en.json` and `es.json`: the Portuguese text o
 
 ## License
 
-[GPL-3.0](LICENSE). You may use, change and share it, including commercially; if you distribute a changed version, you must share its source under the same license. There is no warranty.
+[GPL-3.0](LICENSE). You may use, change and share it, including commercially; if you distribute a changed version, you must share its source under the same license. There is no warranty. The libraries it uses, and their licenses, are listed in [`TERCEIROS.txt`](app/src-tauri/licencas/TERCEIROS.txt).

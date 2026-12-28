@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { type CommandId, COMMANDS, comboOf, DEFAULTS, refuse, setKeys, setSettleSeconds, setSimple, SETTLE_DEFAULT, SETTLE_MAX, SETTLE_MIN, useKeys, useSettleSeconds, useSimple } from "../shortcuts";
+import { version } from "../../src-tauri/tauri.conf.json";
 import { LangField, NumberField, Toggle } from "./controls";
 
 const GROUPS = [...new Set(COMMANDS.map((c) => c.group))];
@@ -69,6 +70,11 @@ export function OptionsDialog({ onClose }: { onClose: () => void }) {
               </ul>
             </section>
           ))}
+        </fieldset>
+        <fieldset className="box">
+          <legend>Sobre</legend>
+          <p translate="no">Bucky Laser {version}</p>
+          <p className="hint">Software livre, com a licença GPL-3.0 e sem garantia. O texto dela e os das bibliotecas usadas ficam na pasta onde o app foi instalado.</p>
         </fieldset>
         <div className="dialog-f">
           {msg && <p role={msg.error ? "alert" : "status"} className={`notice ${msg.error ? "error" : "success"} mat-msg`}>{msg.text}</p>}

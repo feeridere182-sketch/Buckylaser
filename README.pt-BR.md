@@ -64,4 +64,4 @@ As traduções ficam em `app/src/i18n/en.json` e `es.json`: o texto em portuguê
 
 ## Licença
 
-[GPL-3.0](LICENSE). Você pode usar, mudar e compartilhar, até comercialmente; se distribuir uma versão alterada, precisa abrir o código dela com a mesma licença. Não há garantia.
+[GPL-3.0](LICENSE). Você pode usar, mudar e compartilhar, até comercialmente; se distribuir uma versão alterada, precisa abrir o código dela com a mesma licença. Não há garantia. As bibliotecas usadas, com as licenças delas, estão em [`TERCEIROS.txt`](app/src-tauri/licencas/TERCEIROS.txt).

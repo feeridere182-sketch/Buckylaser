@@ -11,6 +11,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "licencas": "python scripts/licencas.py",
     "idiomas": "node scripts/idiomas.mjs",
     "tauri": "tauri"
   },

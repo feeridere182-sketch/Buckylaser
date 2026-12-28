@@ -1269,5 +1269,7 @@
  "É muito devagar: confira a unidade. Para 100 mm/s, digite 6000 em mm/min.": "Es muy lento: revisa la unidad. Para 100 mm/s, escribe 6000 en mm/min.",
  "› o app mandou, ‹ a máquina respondeu. O estado só aparece quando muda, e as linhas do trabalho não são listadas. Se aparecer \"Pausado\" ou outra potência sem ninguém pedir, copie o registro.": "› la app envió, ‹ la máquina respondió. El estado solo aparece cuando cambia y las líneas del trabajo no se muestran. Si aparece \"En pausa\" u otra potencia sin que nadie lo pida, copia el registro.",
  "↑ Antes": "↑ Antes",
- "↓ Depois": "↓ Después"
+ "↓ Depois": "↓ Después",
+ "Sobre": "Acerca de",
+ "Software livre, com a licença GPL-3.0 e sem garantia. O texto dela e os das bibliotecas usadas ficam na pasta onde o app foi instalado.": "Software libre con licencia GPL-3.0 y sin garantía. Su texto y los de las bibliotecas usadas están en la carpeta donde se instaló la app."
 }

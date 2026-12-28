@@ -1269,5 +1269,7 @@
  "É muito devagar: confira a unidade. Para 100 mm/s, digite 6000 em mm/min.": "That is very slow: check the unit. For 100 mm/s, type 6000 in mm/min.",
  "› o app mandou, ‹ a máquina respondeu. O estado só aparece quando muda, e as linhas do trabalho não são listadas. Se aparecer \"Pausado\" ou outra potência sem ninguém pedir, copie o registro.": "› the app sent, ‹ the machine answered. The status only shows when it changes, and job lines are not listed. If \"Paused\" or a different power shows up without anyone asking, copy the log.",
  "↑ Antes": "↑ Earlier",
- "↓ Depois": "↓ Later"
+ "↓ Depois": "↓ Later",
+ "Sobre": "About",
+ "Software livre, com a licença GPL-3.0 e sem garantia. O texto dela e os das bibliotecas usadas ficam na pasta onde o app foi instalado.": "Free software under the GPL-3.0 license, with no warranty. Its text and those of the libraries used are in the folder where the app was installed."
 }
