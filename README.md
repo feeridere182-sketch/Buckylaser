@@ -25,7 +25,7 @@ A diode laser can blind you and start fires. Wear glasses rated for your laser's
 
 ## Project status
 
-This is a young project. So far it has been used on a single real machine: a diode laser with an MKS DLC32 board (GRBL 1.1h). Other GRBL boards should work, but have not been tested. On that machine, moves above 5700 mm/min and jobs in the first minute after connecting sometimes failed; the cause is unknown. The app waits 30 seconds after connecting, and you can change or turn that off in **Options**.
+This is a hobby project, made by one person in their free time, and it is still young. So far it has been used on a single real machine: a diode laser with an MKS DLC32 board (GRBL 1.1h). Other GRBL boards should work, but have not been tested. On that machine, moves above 5700 mm/min and jobs in the first minute after connecting sometimes failed; the cause is unknown. The app waits 30 seconds after connecting, and you can change or turn that off in **Options**.
 
 Start with the simulator, then frame with the laser off, and test on scrap.
 

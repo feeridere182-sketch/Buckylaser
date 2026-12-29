@@ -25,7 +25,7 @@ Um laser de diodo pode cegar e causar incêndio. Use óculos próprios para o co
 
 ## Situação do projeto
 
-O projeto é novo. Até agora foi usado em uma única máquina de verdade: um laser de diodo com placa MKS DLC32 (GRBL 1.1h). Outras placas GRBL devem funcionar, mas não foram testadas. Nessa máquina, movimentos acima de 5700 mm/min e trabalhos no primeiro minuto depois de conectar às vezes falharam; a causa não é conhecida. O app espera 30 segundos depois de conectar, e dá para mudar ou desligar isso em **Opções**.
+Este é um projeto de hobby, feito por uma pessoa no tempo livre, e ainda é novo. Até agora foi usado em uma única máquina de verdade: um laser de diodo com placa MKS DLC32 (GRBL 1.1h). Outras placas GRBL devem funcionar, mas não foram testadas. Nessa máquina, movimentos acima de 5700 mm/min e trabalhos no primeiro minuto depois de conectar às vezes falharam; a causa não é conhecida. O app espera 30 segundos depois de conectar, e dá para mudar ou desligar isso em **Opções**.
 
 Comece pelo simulador, depois enquadre com o laser apagado e teste numa sobra.
 

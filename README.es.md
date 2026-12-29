@@ -25,7 +25,7 @@ Un láser de diodo puede dejarte ciego y provocar incendios. Usa gafas adecuadas
 
 ## Estado del proyecto
 
-El proyecto es nuevo. Hasta ahora se ha usado en una sola máquina real: un láser de diodo con placa MKS DLC32 (GRBL 1.1h). Otras placas GRBL deberían funcionar, pero no se han probado. En esa máquina, los movimientos por encima de 5700 mm/min y los trabajos en el primer minuto después de conectar fallaron a veces; no se conoce la causa. La app espera 30 segundos después de conectar, y puedes cambiarlo o desactivarlo en **Opciones**.
+Este es un proyecto de hobby, hecho por una persona en su tiempo libre, y todavía es nuevo. Hasta ahora se ha usado en una sola máquina real: un láser de diodo con placa MKS DLC32 (GRBL 1.1h). Otras placas GRBL deberían funcionar, pero no se han probado. En esa máquina, los movimientos por encima de 5700 mm/min y los trabajos en el primer minuto después de conectar fallaron a veces; no se conoce la causa. La app espera 30 segundos después de conectar, y puedes cambiarlo o desactivarlo en **Opciones**.
 
 Empieza con el simulador, después encuadra con el láser apagado y prueba en un retal.
 
