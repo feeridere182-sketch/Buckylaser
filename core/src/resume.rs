@@ -114,7 +114,7 @@ mod tests {
         l.cut.interval_mm = 1.0;
         ProjectSnapshot {
             layers: vec![l],
-            shapes: vec![Shape { id: "a".into(), layer: 0, transform: IDENTITY, polylines: vec![sq(0.0), sq(50.0)], hidden: false, image: None, text: None, group: None }],
+            shapes: vec![Shape { id: "a".into(), layer: 0, transform: IDENTITY, polylines: vec![sq(0.0), sq(50.0)], hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false }],
         }
     }
 

@@ -32,7 +32,12 @@ export const COMMANDS = [
   { id: "polygon", group: "Ferramentas", name: "Polígono", key: "P" },
   { id: "line", group: "Ferramentas", name: "Linha", key: "L" },
   { id: "text", group: "Ferramentas", name: "Texto", key: "T" },
-  { id: "nodes", group: "Ferramentas", name: "Editar nós", key: "N" },
+  { id: "nodes", group: "Ferramentas", name: "Editar linhas", key: "N" },
+  { id: "trim", group: "Ferramentas", name: "Tesoura", key: "X" },
+  { id: "corner", group: "Ferramentas", name: "Cantos", key: "C" },
+  { id: "join", group: "Ferramentas", name: "Emendar", key: "J" },
+  { id: "bridge", group: "Ferramentas", name: "Pontes", key: "B" },
+  { id: "measure", group: "Ferramentas", name: "Régua", key: "M" },
   { id: "preview", group: "Trabalho", name: "Preview do trabalho", key: "Alt+P" },
   { id: "material_test", group: "Trabalho", name: "Teste de material", key: "" },
 ] as const;

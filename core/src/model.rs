@@ -528,7 +528,23 @@ pub struct Shape {
     /// Formas com o mesmo grupo se selecionam e se movem juntas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// Pontes postas à mão: onde o corte para e deixa a peça presa.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bridges: Vec<Bridge>,
+    /// Medida deixada no desenho. Vai sempre com `hidden`, então nunca é gravada (nem por versões antigas do app).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub measure: bool,
 }
+
+/// Uma ponte: o ponto dela no sistema da forma, e a largura em mm do projeto (não estica com a forma).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Bridge {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+}
+/// Limite de pontes à mão por forma.
+pub const MAX_BRIDGES: usize = 500;
 
 /// Bitmap em tons de cinza (0 = preto, 255 = branco), linha por linha, de cima para baixo.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

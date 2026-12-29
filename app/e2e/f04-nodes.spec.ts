@@ -1,10 +1,10 @@
-// F04 Editar nós.
+// F04 Editar linhas.
 import { expect, test, type Page } from "@playwright/test";
 import { a11y, firstRun, guard, mock } from "./helpers";
 import { closePath, cutAt, deleteNode } from "../src/nodes";
 
 type S = { transform: number[]; polylines: { closed: boolean; points: { x: number; y: number }[] }[]; text?: unknown };
-const bar = (p: Page) => p.getByRole("group", { name: "Editar nós" });
+const bar = (p: Page) => p.getByRole("group", { name: "Editar linhas" });
 async function toPage(page: Page, x: number, y: number) {
   const c = page.getByRole("img", { name: /Área de trabalho/ });
   const [z, px, py] = (await c.getAttribute("data-view"))!.split(",").map(Number);

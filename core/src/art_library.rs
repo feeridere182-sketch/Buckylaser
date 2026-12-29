@@ -72,7 +72,7 @@ mod tests {
         assert!(list(&dir).unwrap().is_empty());
         let art = ProjectSnapshot {
             layers: vec![Layer::new(3)],
-            shapes: vec![Shape { id: "a".into(), layer: 3, transform: IDENTITY, polylines: vec![Polyline { points: vec![Pt::new(0.0, 0.0), Pt::new(5.0, 5.0)], closed: false }], hidden: false, image: None, text: None, group: None }],
+            shapes: vec![Shape { id: "a".into(), layer: 3, transform: IDENTITY, polylines: vec![Polyline { points: vec![Pt::new(0.0, 0.0), Pt::new(5.0, 5.0)], closed: false }], hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false }],
         };
         save(&dir, " Coração 2.0 ", &art).unwrap();
         save(&dir, "árvore", &art).unwrap();

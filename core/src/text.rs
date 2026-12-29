@@ -284,7 +284,7 @@ mod tests {
         let o = render_text(&spec("João da Silva"), db).unwrap();
         let mut p = ProjectSnapshot {
             layers: vec![Layer::new(0)],
-            shapes: vec![Shape { id: "a".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, 50.0, 50.0], polylines: o.polylines, hidden: false, image: None, text: None, group: None }],
+            shapes: vec![Shape { id: "a".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, 50.0, 50.0], polylines: o.polylines, hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false }],
         };
         p.layers[0].mode = LayerMode::Fill;
         p.layers[0].cut.speed_mm_s = 50.0;

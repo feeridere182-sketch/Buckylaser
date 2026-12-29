@@ -4,12 +4,13 @@
 import type { Polyline, Pt } from "./types";
 
 export type DrawTool = "rect" | "ellipse" | "polygon" | "line";
-export type Tool = "select" | DrawTool | "text" | "nodes";
+export type Tool = "select" | DrawTool | "text" | "nodes" | "trim" | "corner" | "join" | "bridge" | "measure";
+export const isDrawTool = (t: Tool): t is DrawTool => t === "rect" || t === "ellipse" || t === "polygon" || t === "line";
 /** Shift: proporção travada (quadrado, círculo) ou ângulo em passos de 15°. Ctrl: retângulo/elipse a partir do centro. */
 export type DrawMods = { shift: boolean; fromCenter: boolean };
 export type Drawn = { polylines: Polyline[]; x: number; y: number; w: number; h: number };
 
-export const TOOL_NAMES: Record<Tool, string> = { select: "Selecionar", rect: "Retângulo", ellipse: "Elipse", polygon: "Polígono", line: "Linha", text: "Texto", nodes: "Editar nós" };
+export const TOOL_NAMES: Record<Tool, string> = { select: "Selecionar", rect: "Retângulo", ellipse: "Elipse", polygon: "Polígono", line: "Linha", text: "Texto", nodes: "Editar linhas", trim: "Tesoura", corner: "Cantos", join: "Emendar", bridge: "Pontes", measure: "Régua" };
 export const MIN_SIDES = 3;
 export const MAX_SIDES = 64;
 /** Menor medida que vale como forma (um clique sem arrastar não desenha nada). */

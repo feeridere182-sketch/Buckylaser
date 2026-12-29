@@ -12,6 +12,8 @@ Una app gratuita de escritorio para dibujar, grabar y cortar con láseres de dio
 - Capas en modo línea, discontinua, relleno e imagen, cada una con su velocidad, potencia y pasadas.
 - Fotos con varios tipos de tramado, trazado de imágenes, QR y códigos de barras.
 - Nombres y números desde una lista, copias en cuadrícula o círculo, juntar piezas, deformar y combinar formas.
+- Editar líneas: mover y curvar tramos, recortar, unir puntas sueltas, redondear o achaflanar esquinas, medir.
+- Cajas encastradas, piezas incrustadas, texturas y madera flexible (comprobadas por cálculo, aún sin cortar en madera).
 - Compensación del corte, puentes, perforado, asistencia de aire y rotativo.
 - Cuadrículas de prueba y biblioteca de materiales.
 - Encuadre, origen guardado, vista previa, tiempo estimado, pausar y detener, y continuar cerca de donde se detuvo el trabajo.

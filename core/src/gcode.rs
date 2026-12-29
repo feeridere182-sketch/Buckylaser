@@ -401,7 +401,7 @@ mod tests {
         layer.cut.power_max = 50.0;
         let proj = ProjectSnapshot {
             layers: vec![layer],
-            shapes: vec![Shape { id: "s".into(), layer: 0, transform: IDENTITY, polylines: vec![sq], hidden: false, image: None, text: None, group: None }],
+            shapes: vec![Shape { id: "s".into(), layer: 0, transform: IDENTITY, polylines: vec![sq], hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false }],
         };
         plan(&proj, dev)
     }
@@ -472,7 +472,7 @@ mod tests {
         let proj = ProjectSnapshot {
             layers: vec![layer],
             // quadrado de 10 mm com furo de 4 mm no meio
-            shapes: vec![Shape { id: "s".into(), layer: 0, transform: IDENTITY, polylines: vec![ring(10.0, 10.0, 10.0), ring(13.0, 13.0, 4.0)], hidden: false, image: None, text: None, group: None }],
+            shapes: vec![Shape { id: "s".into(), layer: 0, transform: IDENTITY, polylines: vec![ring(10.0, 10.0, 10.0), ring(13.0, 13.0, 4.0)], hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false }],
         };
         plan(&proj, dev)
     }
@@ -524,7 +524,7 @@ mod tests {
         layer.cut.dither = crate::model::DitherMode::Threshold;
         let proj = ProjectSnapshot {
             layers: vec![layer],
-            shapes: vec![Shape { id: "i".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, 10.0, 10.0], polylines: vec![img.outline()], hidden: false, image: Some(img), text: None, group: None }],
+            shapes: vec![Shape { id: "i".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, 10.0, 10.0], polylines: vec![img.outline()], hidden: false, image: Some(img), text: None, group: None, bridges: Vec::new(), measure: false }],
         };
         let mut dev = Device::new_default("t", 100.0, 100.0);
         dev.origin_corner = crate::model::OriginCorner::RearLeft; // Y igual ao do projeto
@@ -553,7 +553,7 @@ mod tests {
         layer.cut.overscan_mm = 2.0;
         let at = |l: &Layer, x: f64| ProjectSnapshot {
             layers: vec![l.clone()],
-            shapes: vec![Shape { id: "i".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, x, 10.0], polylines: vec![img.outline()], hidden: false, image: Some(img.clone()), text: None, group: None }],
+            shapes: vec![Shape { id: "i".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, x, 10.0], polylines: vec![img.outline()], hidden: false, image: Some(img.clone()), text: None, group: None, bridges: Vec::new(), measure: false }],
         };
         let mut dev = Device::new_default("t", 100.0, 100.0);
         dev.has_homing = true; // bordas conhecidas
@@ -620,7 +620,7 @@ mod tests {
         l.mode = crate::model::LayerMode::Image;
         l.cut.interval_mm = 0.5;
         l.cut.passes = 2;
-        let proj = ProjectSnapshot { layers: vec![l], shapes: vec![Shape { id: "i".into(), layer: 0, transform: IDENTITY, polylines: vec![img.outline()], hidden: false, image: Some(img), text: None, group: None }] };
+        let proj = ProjectSnapshot { layers: vec![l], shapes: vec![Shape { id: "i".into(), layer: 0, transform: IDENTITY, polylines: vec![img.outline()], hidden: false, image: Some(img), text: None, group: None, bridges: Vec::new(), measure: false }] };
         plans.push(plan(&proj, &dev));
         let mut p = fill_plan(&dev, 1.0);
         p.blocks[0].overscan_mm = 3.0;

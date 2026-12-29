@@ -1,7 +1,7 @@
 // Estado do projeto com desfazer/refazer. Cada ação gera um novo documento;
 // o histórico guarda os documentos anteriores (projetos da fatia são pequenos).
 
-import type { CutSetting, ImageAdjust, ImportResult, Layer, Page, Polyline, ProjectSnapshot, Shape, TextSpec } from "./types";
+import type { CutSetting, ImageAdjust, ImportResult, Layer, Page, Polyline, ProjectSnapshot, Pt, Shape, TextSpec } from "./types";
 import { LAYER_COUNT } from "./types";
 import { isNeutral } from "./image";
 import { t } from "./i18n";
@@ -45,6 +45,8 @@ export const newLayer = (index: number): Layer => ({
   index, name: `C${String(index).padStart(2, "0")}`, mode: "line", output: true, show: true, cut: defaultCut(),
 });
 
+/** `from`: de que camada copiar velocidade e potência ("active" = a ativa); sem ela, ou se não for de Linha, valem as de fábrica. */
+export type Part = { name: string; from: number | "active" | null; kerf_mm: number; pieces: Polyline[][] };
 export type AlignHow = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom" | "center";
 export type Action =
   | { type: "import"; result: ImportResult; offset: { x: number; y: number } }
@@ -63,6 +65,8 @@ export type Action =
   | { type: "rotate_selection"; deg: number; cx: number; cy: number; commit: boolean }
   /** Inverte a seleção em torno do centro dela: "x" troca esquerda e direita, "y" troca cima e baixo. */
   | { type: "mirror"; axis: "x" | "y" }
+  /** Tira um pedaço das linhas de uma forma: fica só `rest` nela, e `piece` vira outra forma, na mesma camada. */
+  | { type: "split_shape"; id: string; rest: Polyline[]; piece: Polyline[] }
   | { type: "delete_selection" }
   | { type: "copy" }
   | { type: "cut" }
@@ -79,6 +83,10 @@ export type Action =
   | { type: "cleanup"; shapes: Shape[] }
   /** O documento com as formas mudadas por uma ferramenta; `added` são peças novas (cada lista é uma), que ficam selecionadas. */
   | { type: "set_shapes"; shapes: Shape[]; added?: Shape[][] }
+  /** Medida deixada no desenho, entre dois pontos do projeto. */
+  | { type: "add_measure"; a: Pt; b: Pt }
+  /** Peças novas, cada parte numa camada livre só dela, de Linha; `drop` sai do projeto. */
+  | { type: "add_parts"; drop: string[]; parts: Part[] }
   /** Desenho da biblioteca, com as camadas dele, centralizado em (cx, cy). */
   | { type: "insert_art"; art: Doc; cx: number; cy: number }
   /** Desenho para preencher: entra numa camada de Preenchimento própria. */
@@ -174,7 +182,7 @@ export function withGroups(doc: Doc, ids: string[]) {
 
 /** Garante que toda camada usada por alguma forma exista na lista, e remove as vazias. */
 function syncLayers(shapes: Shape[], layers: Layer[]): Layer[] {
-  const used = new Set(shapes.map((s) => s.layer));
+  const used = new Set(shapes.filter((s) => !s.measure).map((s) => s.layer));
   const kept = layers.filter((l) => used.has(l.index));
   for (const i of used) if (!kept.some((l) => l.index === i)) kept.push(newLayer(i));
   return kept;
@@ -245,6 +253,16 @@ export function reducer(st: ProjectState, a: Action): ProjectState {
       });
       return a.commit ? commit(st, { ...st.doc, shapes }) : { ...st, doc: { ...st.doc, shapes } };
     }
+    case "split_shape": {
+      const made: string[] = [];
+      const shapes = st.doc.shapes.flatMap((s) => {
+        if (s.id !== a.id || s.image) return [s];
+        const { text: _, ...rest } = s, out: Shape[] = a.rest.length ? [{ ...rest, polylines: a.rest }] : [];
+        if (a.piece.length) { const id = nextId(); made.push(id); out.push({ ...withoutGroup(rest), id, polylines: a.piece }); }
+        return out;
+      });
+      return commit(st, { ...st.doc, shapes }, { selection: made.length ? made : withGroups({ ...st.doc, shapes }, a.rest.length ? [a.id] : []) });
+    }
     case "adjust_image": {
       const shapes = st.doc.shapes.map((s) => {
         if (s.id !== a.id || !s.image) return s;
@@ -307,6 +325,29 @@ export function reducer(st: ProjectState, a: Action): ProjectState {
       const added = (a.added ?? []).flatMap((p) => cloneShapes(p, 0));
       const shapes = [...a.shapes, ...added], left = new Set(shapes.map((s) => s.id));
       return commit(st, { ...st.doc, shapes }, { selection: added.length ? added.map((s) => s.id) : st.selection.filter((id) => left.has(id)) });
+    }
+    case "add_measure": {
+      const shape: Shape = { id: nextId(), layer: st.activeLayer, transform: [1, 0, 0, 1, a.a.x, a.a.y], polylines: [{ closed: false, points: [{ x: 0, y: 0 }, { x: a.b.x - a.a.x, y: a.b.y - a.a.y }] }], hidden: true, measure: true };
+      return commit(st, { ...st.doc, shapes: [...st.doc.shapes, shape] }, { selection: [shape.id] });
+    }
+    case "add_parts": {
+      const drop = new Set(a.drop), kept = st.doc.shapes.filter((s) => !drop.has(s.id));
+      const used = new Set(kept.filter((s) => !s.measure).map((s) => s.layer)), layers = [...st.doc.layers], added: Shape[] = [];
+      for (const part of a.parts) {
+        const index = Array.from({ length: LAYER_COUNT }, (_, i) => i).find((i) => !used.has(i)) ?? LAYER_COUNT - 1;
+        const from = st.doc.layers.find((l) => l.index === (part.from === "active" ? st.activeLayer : part.from));
+        if (!used.has(index)) {
+          const at = layers.findIndex((l) => l.index === index);
+          if (at >= 0) layers.splice(at, 1);
+          layers.push({ ...newLayer(index), name: part.name, cut: { ...(from?.mode === "line" ? from.cut : defaultCut()), kerf_mm: part.kerf_mm } });
+          used.add(index);
+        }
+        for (const polylines of part.pieces) {
+          const b = shapeBounds({ id: "", layer: 0, transform: [1, 0, 0, 1, 0, 0], polylines, hidden: false });
+          added.push({ id: nextId(), layer: index, transform: [1, 0, 0, 1, b.minX, b.minY], hidden: false, polylines: polylines.map((p) => ({ ...p, points: p.points.map((q) => ({ x: q.x - b.minX, y: q.y - b.minY })) })) });
+        }
+      }
+      return commit(st, { ...st.doc, layers, shapes: [...kept, ...added] }, { selection: added.map((s) => s.id), activeLayer: added[0]?.layer ?? st.activeLayer });
     }
     case "insert_art": {
       const b = selectionBounds(a.art, a.art.shapes.map((s) => s.id));

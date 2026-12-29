@@ -29,7 +29,7 @@ fn project_from_svg() -> ProjectSnapshot {
                 colors.len() - 1
             }
         };
-        shapes.push(Shape { id: format!("s{i}"), layer: idx as u8, transform: IDENTITY, polylines: s.polylines.clone(), hidden: false, image: None, text: None, group: None });
+        shapes.push(Shape { id: format!("s{i}"), layer: idx as u8, transform: IDENTITY, polylines: s.polylines.clone(), hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false });
     }
     // Ordem de execução: detalhes (azul, camada 1) antes do contorno (vermelho, camada 0)
     let mut detail = Layer::new(1);
@@ -501,7 +501,7 @@ fn elastic_frame_hugs_the_art_and_stays_inside_the_box() {
     let tri = Polyline { points: vec![Pt::new(50.0, 50.0), Pt::new(150.0, 50.0), Pt::new(100.0, 90.0), Pt::new(100.0, 60.0)], closed: true };
     let proj = laser_core::model::ProjectSnapshot {
         layers: vec![laser_core::model::Layer::new(0)],
-        shapes: vec![laser_core::model::Shape { id: "a".into(), layer: 0, transform: laser_core::model::IDENTITY, polylines: vec![tri], hidden: false, image: None, text: None, group: None }],
+        shapes: vec![laser_core::model::Shape { id: "a".into(), layer: 0, transform: laser_core::model::IDENTITY, polylines: vec![tri], hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false }],
     };
     let p = laser_core::plan::plan(&proj, &dev);
     let g = frame_shape(&p, &dev, Pt::new(0.0, 0.0), false, 50.0, None, true).unwrap();
@@ -525,7 +525,7 @@ fn rotary_scales_the_job_around_the_head_and_survives_the_database() {
     let sq = |s: f64| laser_core::geom::Polyline { points: vec![laser_core::geom::Pt::new(0.0, 0.0), laser_core::geom::Pt::new(s, 0.0), laser_core::geom::Pt::new(s, s), laser_core::geom::Pt::new(0.0, s)], closed: true };
     let proj = |s: f64| laser_core::model::ProjectSnapshot {
         layers: vec![laser_core::model::Layer::new(0)],
-        shapes: vec![laser_core::model::Shape { id: "a".into(), layer: 0, transform: laser_core::model::IDENTITY, polylines: vec![sq(s)], hidden: false, image: None, text: None, group: None }],
+        shapes: vec![laser_core::model::Shape { id: "a".into(), layer: 0, transform: laser_core::model::IDENTITY, polylines: vec![sq(s)], hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false }],
     };
     let from_head = Placement { start_from: StartFrom::CurrentPosition, reference: Some([5.0, 7.0]), ..Default::default() };
     let mut p = laser_core::plan::plan(&proj(20.0), &dev);

@@ -1,4 +1,4 @@
-// Mais ferramentas: código QR e de barras, texto em curva, cópias num caminho, juntar peças e deformar.
+// Mais ferramentas: caixa, embutir e texturas (MakeTools), código QR e de barras, texto em curva, cópias num caminho, juntar peças e deformar.
 // Uma janela só, com a lista e, por dentro, cada ferramenta com a prévia do resultado.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -10,24 +10,28 @@ import type { Device, Polyline, Shape, TextOutline } from "../types";
 import { MAX_POINTS, MAX_SHAPES } from "./GridDialog";
 import { NumberField, SliderField, Toggle } from "./controls";
 import { locale } from "../i18n";
+import { BoxTool, InlayTool, PatternTool, solid } from "./MakeTools";
 
 type Props = { bridge: Bridge; doc: Doc; selection: string[]; device: Device; dispatch: (a: Action) => void; onClose: () => void };
-type Tool = "code" | "curve" | "along" | "nest" | "bend";
+type Tool = "box" | "inlay" | "pattern" | "code" | "curve" | "along" | "nest" | "bend";
 /** O que a ferramenta faria agora: a prévia, o que fica no aviso e a ação do botão. */
-type Result = { lines: Polyline[]; shapes?: Shape[]; status: string; problem?: string | null; warn?: string | null; run: () => void };
+export type Result = { lines: Polyline[]; shapes?: Shape[]; status: string; problem?: string | null; warn?: string | null; run: () => void };
 
 const NAMES: Record<Tool, [string, string]> = {
+  box: ["Caixa de encaixe", "Digite as medidas e a espessura da madeira: os lados saem com os dentes prontos."],
+  inlay: ["Embutir uma peça na outra", "Selecione o desenho para fazer o buraco e a peça que entra justa nele."],
+  pattern: ["Texturas e madeira que dobra", "Selecione uma forma fechada para encher com um padrão ou com cortes que deixam a madeira flexível."],
   code: ["Código QR ou de barras", "Link, telefone ou número de peça para ler com o celular."],
   curve: ["Texto em curva", "Selecione um texto de uma linha e a forma que ele vai seguir."],
   along: ["Cópias num caminho", "Selecione a peça e a linha que as cópias vão seguir."],
   nest: ["Juntar peças", "Selecione duas peças ou mais para arrumar em fileiras e gastar menos material."],
   bend: ["Deformar", "Selecione formas para curvar, afinar ou ondular."],
 };
-const br = (v: number) => (Math.round(v * 10) / 10).toLocaleString(locale());
+export const br = (v: number) => (Math.round(v * 10) / 10).toLocaleString(locale());
 const d = (lines: Polyline[], t: Shape["transform"] = [1, 0, 0, 1, 0, 0]) =>
   lines.map((p) => "M" + p.points.map((q) => `${(t[0] * q.x + t[2] * q.y + t[4]).toFixed(2)} ${(t[1] * q.x + t[3] * q.y + t[5]).toFixed(2)}`).join("L") + (p.closed ? "Z" : "")).join("");
-const flat = (s: Shape[]): Polyline[] => s.flatMap((x) => x.polylines.map((p) => ({ ...p, points: p.points.map((q) => { const t = x.transform; return { x: t[0] * q.x + t[2] * q.y + t[4], y: t[1] * q.x + t[3] * q.y + t[5] }; }) })));
-const boxOf = (lines: Polyline[]) => {
+export const flat = (s: Shape[]): Polyline[] => s.flatMap((x) => x.polylines.map((p) => ({ ...p, points: p.points.map((q) => { const t = x.transform; return { x: t[0] * q.x + t[2] * q.y + t[4], y: t[1] * q.x + t[3] * q.y + t[5] }; }) })));
+export const boxOf = (lines: Polyline[]) => {
   let [a, b, c, e] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const l of lines) for (const p of l.points) { a = Math.min(a, p.x); b = Math.min(b, p.y); c = Math.max(c, p.x); e = Math.max(e, p.y); }
   return { x: a, y: b, w: c - a, h: e - b };
@@ -38,9 +42,12 @@ export function ExtrasDialog(props: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [tool, setTool] = useState<Tool | null>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
-  const sel = useMemo(() => { const s = new Set(selection); return doc.shapes.filter((x) => s.has(x.id)); }, [doc, selection]);
+  const sel = useMemo(() => { const s = new Set(selection); return doc.shapes.filter((x) => s.has(x.id) && !x.measure); }, [doc, selection]);
   const text = sel.find((s) => s.text && !s.text.text.trim().includes("\n"));
   const can: Record<Tool, boolean> = {
+    box: true,
+    inlay: solid(sel).length > 0,
+    pattern: solid(sel).length > 0,
     code: true,
     curve: !!text && sel.some((s) => s !== text && pathOf(s)),
     along: units(doc, selection).length > 1 && sel.some((s) => pathOf(s)),
@@ -48,7 +55,7 @@ export function ExtrasDialog(props: Props) {
     bend: sel.some((s) => !s.image),
   };
   const back = () => setTool(null);
-  const View = tool && { code: CodeTool, curve: CurveTool, along: AlongTool, nest: NestTool, bend: BendTool }[tool];
+  const View = tool && { box: BoxTool, inlay: InlayTool, pattern: PatternTool, code: CodeTool, curve: CurveTool, along: AlongTool, nest: NestTool, bend: BendTool }[tool];
   return (
     <dialog ref={ref} className="dialog" aria-labelledby="ex-h" onCancel={onClose}>
       <h2 id="ex-h" className="dialog-h">{tool ? NAMES[tool][0] : "Mais ferramentas"}</h2>
@@ -69,9 +76,9 @@ export function ExtrasDialog(props: Props) {
   );
 }
 
-type ToolProps = Props & { sel: Shape[]; text?: Shape; back: () => void };
+export type ToolProps = Props & { sel: Shape[]; text?: Shape; back: () => void };
 
-function Frame({ p, r, action, children }: { p: ToolProps; r: Result | null; action: string; children: ReactNode }) {
+export function Frame({ p, r, action, children }: { p: ToolProps; r: Result | null; action: string; children: ReactNode }) {
   const b = r && r.lines.length ? boxOf(r.lines) : null;
   const out = !!b && (b.x < -1e-6 || b.y < -1e-6 || b.x + b.w > p.device.width_mm + 1e-6 || b.y + b.h > p.device.height_mm + 1e-6);
   const pad = b ? Math.max(b.w, b.h, 1) * 0.04 : 0;

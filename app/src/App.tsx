@@ -49,6 +49,11 @@ const TOOLS: { tool: Tool; icon: string }[] = [
   { tool: "polygon", icon: "hexagon" },
   { tool: "line", icon: "line" },
   { tool: "text", icon: "text" },
+  { tool: "trim", icon: "scissors" },
+  { tool: "corner", icon: "corner" },
+  { tool: "join", icon: "join" },
+  { tool: "bridge", icon: "bridge" },
+  { tool: "measure", icon: "ruler" },
 ];
 
 const DEFAULT_WHERE: Pick<Placement, "start_from" | "anchor"> = { start_from: "absolute", anchor: "bottom_left" };
@@ -88,7 +93,7 @@ export default function App() {
   const editableText = st.selection.length === 1 ? st.doc.shapes.find((s) => s.id === st.selection[0] && s.text) ?? null : null;
   const hasText = useMemo(() => { const sel = new Set(st.selection); return st.doc.shapes.some((s) => s.text && sel.has(s.id)); }, [st.doc, st.selection]);
   const editableImage = st.selection.length === 1 ? st.doc.shapes.find((s) => s.id === st.selection[0] && s.image) ?? null : null;
-  const canEditNodes = st.selection.length === 1 && !editableImage;
+  const canEditNodes = st.selection.length === 1 && !editableImage && !selShapes[0]?.measure;
   const adjusting = st.doc.shapes.find((s) => s.id === imageDialog && s.image);
   const docRef = useRef(st.doc);
   docRef.current = st.doc;
@@ -427,7 +432,7 @@ export default function App() {
   const moveWhy = !machine.connected ? "Conecte a máquina para mover a cabeça." : !machine.ready ? "Esperando o controlador responder…" : machine.settling ? "Esperando a placa ficar estável. As setas liberam no fim da contagem." : machine.job ? "A cabeça não se move à mão durante um trabalho." : machine.alarm ? "Desbloqueie o alarme antes de mover." : "A máquina está em pausa: clique em Parar para soltar.";
 
   const sb = selectionBounds(st.doc, st.selection);
-  const used = useMemo(() => new Set(st.doc.shapes.map((s) => s.layer)), [st.doc.shapes]);
+  const used = useMemo(() => new Set(st.doc.shapes.filter((s) => !s.measure).map((s) => s.layer)), [st.doc.shapes]);
 
   if (!bridge) return <div className="boot">Carregando…</div>;
 
@@ -479,7 +484,7 @@ export default function App() {
       <div className="menubar" role="toolbar" aria-label="Menu">
         <button className="btn ghost" disabled={!device || !!machine.job} onClick={() => { dispatch({ type: "page_add", copy: false }); setShowPreview(false); }} title="Outro trabalho no mesmo projeto. Só a página aberta é gravada"><Icon name="file-plus" />Nova página</button>
         <button className="btn ghost" disabled={!device} onClick={() => { setLibrary(true); setShowPreview(false); }} title="Desenhos seus, guardados para usar em qualquer projeto"><Icon name="folder" />Biblioteca…</button>
-        <button className="btn ghost" disabled={!device} onClick={() => { setExtras(true); setShowPreview(false); }} title="Código QR, texto em curva, cópias num caminho, juntar peças e deformar"><Icon name="tools" />Mais ferramentas…</button>
+        <button className="btn ghost" disabled={!device} onClick={() => { setExtras(true); setShowPreview(false); }} title="Caixa de encaixe, embutir, texturas, código QR, texto em curva, cópias num caminho, juntar peças e deformar"><Icon name="tools" />Mais ferramentas…</button>
         <button className="btn ghost" onClick={() => setOrganizing(true)} title="Organizar os quadros: mudar a ordem e escolher o que fica à vista"><Icon name="layout" />Organizar</button>
         <button className="btn ghost" onClick={() => setOptions(true)} title="Modo simples e atalhos de teclado"><Icon name="settings" />Opções…</button>
         <span className="grow" />
@@ -521,7 +526,7 @@ export default function App() {
           {hasText && device && tool === "select" && (
             <button className="btn secondary" onClick={() => setBatchDialog(true)} title="Uma peça para cada nome de uma lista ou para cada número">Nomes e números</button>
           )}
-          {((canEditNodes && !simple) || tool === "nodes") && (
+          {(canEditNodes || tool === "nodes") && (
             <button className="tbb" aria-pressed={tool === "nodes"} onClick={() => { setTool(tool === "nodes" ? "select" : "nodes"); setShowPreview(false); }}
               aria-label={withKey(TOOL_NAMES.nodes, "nodes")} title={`${withKey(TOOL_NAMES.nodes, "nodes")}: ${TOOL_HINTS.nodes}`}><Icon name="nodes" /></button>
           )}
@@ -542,7 +547,7 @@ export default function App() {
 
       <main className={`main${hasLeft ? "" : " one-col"}`} style={{ "--col-l": `${dock.left}px`, "--col-r": `${dock.right}px` } as CSSProperties}>
         {device ? (
-          <Workspace doc={st.doc} selection={st.selection} device={device} preview={plan} showPreview={showPreview} head={head} jobBox={jobBox} origin={originMark} tool={tool} sides={sides} onDrawn={() => setTool("select")} onNodesDone={() => setTool("select")}
+          <Workspace doc={st.doc} selection={st.selection} device={device} preview={plan} showPreview={showPreview} head={head} jobBox={jobBox} origin={originMark} tool={tool} sides={sides} onDrawn={() => setTool("select")} onNodesDone={() => setTool("select")} onNodesOpen={() => setTool("nodes")}
             onTextAt={(p) => setTextDialog({ at: p })} onEdit={(id) => (st.doc.shapes.find((s) => s.id === id)?.image ? setImageDialog(id) : setTextDialog({ id }))} dispatch={dispatch} onCursor={setCursor} />
         ) : <div className="workspace" />}
         {device && tool === "polygon" && <PolygonBar sides={sides} onChange={setSides} />}
@@ -723,11 +728,16 @@ export default function App() {
 }
 
 const TOOL_HINTS: Record<Tool, string> = {
-  select: "mover, redimensionar e girar. Esc também volta para cá",
+  select: "mover, redimensionar e girar. Arraste no vazio para pegar várias. Esc também volta para cá",
   rect: "arraste de um canto ao outro. Shift = quadrado, Ctrl = a partir do centro",
   ellipse: "arraste de um canto ao outro. Shift = círculo, Ctrl = a partir do centro",
   polygon: "arraste do centro para fora; o ponteiro marca um vértice. Shift = ângulo em passos de 15°",
-  nodes: "arraste os pontos da forma selecionada",
+  nodes: "pegue um pedaço da linha ou um nó para arrastar, apagar ou separar. Duplo clique numa linha também abre",
+  trim: "clique num pedaço de linha para tirar ele até onde cruza com outra. As pontas que se encontram viram uma peça só",
+  corner: "clique num canto vivo para arredondar, cortar reto ou cavar para dentro, com o tamanho que você escolher",
+  join: "ligue duas pontas soltas com reta ou curva, ou estique uma ponta até a linha da frente",
+  bridge: "clique na linha de corte onde a peça deve ficar presa na chapa",
+  measure: "clique em dois pontos para ver a distância e o ângulo",
   line: "arraste do começo ao fim. Shift = ângulo em passos de 15°",
   text: "clique onde o texto começa. Duplo clique num texto edita",
 };

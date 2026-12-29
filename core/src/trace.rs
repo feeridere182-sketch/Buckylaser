@@ -334,7 +334,7 @@ mod tests {
             }
         }
         let d = ImageData::new(w, h, w as f64 / 10.0, h as f64 / 10.0, &px);
-        Shape { id: "i".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], polylines: vec![d.outline()], hidden: false, image: Some(d), text: None, group: None }
+        Shape { id: "i".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], polylines: vec![d.outline()], hidden: false, image: Some(d), text: None, group: None, bridges: Vec::new(), measure: false }
     }
     const OPT: TraceOptions = TraceOptions { threshold_pct: None, light: false, smooth: 3.0, speck_mm: 0.3 };
     const BLACK: (u8, u8) = (0, 255);

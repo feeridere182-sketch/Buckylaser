@@ -12,6 +12,8 @@ Um app gratuito de computador para desenhar, gravar e cortar com lasers de diodo
 - Camadas nos modos linha, tracejado, preenchimento e imagem, cada uma com velocidade, potência e passadas próprias.
 - Fotos com vários tipos de pontilhado, traçado de imagem, QR e código de barras.
 - Nomes e números a partir de uma lista, cópias em grade ou círculo, juntar peças, deformar e combinar formas.
+- Editar linhas: mover e curvar pedaços, aparar, emendar pontas soltas, arredondar ou chanfrar cantos, medir.
+- Caixas de encaixe, peças embutidas, texturas e madeira que dobra (conferidas na conta, ainda não cortadas em madeira).
 - Compensação do corte, pontes, picote, assistência de ar e rotativo.
 - Grades de teste e biblioteca de materiais.
 - Enquadrar, origem salva, preview, tempo estimado, pausar e parar, e continuar perto de onde o trabalho parou.

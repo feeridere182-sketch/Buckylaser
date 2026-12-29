@@ -324,7 +324,7 @@ pub fn plan(project: &ProjectSnapshot, device: &Device) -> Plan {
             }
             paths = mine.into_iter().flat_map(|c| c.paths).collect();
         }
-        let ordered = match crate::dash::apply(order_paths(std::mem::take(&mut paths), pos), cut) {
+        let ordered = match crate::dash::apply(order_paths(std::mem::take(&mut paths), pos), cut, &bridges(project, layer.index)) {
             Some(p) => p,
             None => {
                 warnings.push(format!("O picote da camada {:02} daria trechos demais e ela foi ignorada: aumente as medidas dele.", layer.index));
@@ -362,6 +362,19 @@ pub fn plan(project: &ProjectSnapshot, device: &Device) -> Plan {
 
     let (cut_mm, rapid_mm, est_seconds) = stats(&blocks, device);
     Plan { blocks, bounds, cut_mm, rapid_mm, est_seconds, warnings, rasters }
+}
+
+/// As pontes postas à mão nas formas da camada: centro em mm do projeto e largura.
+fn bridges(project: &ProjectSnapshot, layer: u8) -> Vec<(Pt, f64)> {
+    project
+        .shapes
+        .iter()
+        .filter(|s| s.layer == layer && !s.hidden && s.image.is_none())
+        .flat_map(|s| {
+            let [a, b, c, d, e, f] = s.transform;
+            s.bridges.iter().filter(|g| g.w > 0.0 && g.w <= crate::model::MAX_TAB_MM).map(move |g| (Pt::new(a * g.x + c * g.y + e, b * g.x + d * g.y + f), g.w))
+        })
+        .collect()
 }
 
 /// (corte em mm, deslocamento em mm, tempo em segundos) de uma sequência de blocos.
@@ -600,8 +613,31 @@ mod tests {
     fn project(polys: Vec<Polyline>) -> ProjectSnapshot {
         ProjectSnapshot {
             layers: vec![Layer::new(0)],
-            shapes: vec![Shape { id: "a".into(), layer: 0, transform: IDENTITY, polylines: polys, hidden: false, image: None, text: None, group: None }],
+            shapes: vec![Shape { id: "a".into(), layer: 0, transform: IDENTITY, polylines: polys, hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false }],
         }
+    }
+
+    #[test]
+    fn hand_bridges_follow_the_shape_and_the_kerf_in_every_pass() {
+        let mut p = project(vec![square(0.0, 0.0, 10.0)]);
+        let dev = Device::new_default("t", 300.0, 300.0);
+        p.shapes[0].transform = [2.0, 0.0, 0.0, 2.0, 30.0, 30.0];
+        p.shapes[0].bridges = vec![crate::model::Bridge { x: 5.0, y: 0.0, w: 2.0 }];
+        p.layers[0].cut.passes = 2;
+        for kerf_mm in [0.0, 0.2] {
+            p.layers[0].cut.kerf_mm = kerf_mm;
+            let out = plan(&p, &dev);
+            assert_eq!(out.blocks.len(), 2);
+            for b in &out.blocks {
+                assert!(!b.path.closed);
+                assert!((b.path.length() - (80.0 - 2.0 + 4.0 * kerf_mm)).abs() < 0.2, "{}", b.path.length());
+                assert!(b.path.points.iter().all(|q| q.dist(Pt::new(40.0, 30.0)) > 0.99));
+            }
+        }
+        // medida deixada no desenho nunca entra no trabalho
+        p.shapes[0].measure = true;
+        p.shapes[0].hidden = true;
+        assert!(plan(&p, &dev).blocks.is_empty());
     }
 
     #[test]
@@ -783,7 +819,7 @@ mod tests {
     fn photo(w: u32, h: u32, mm: f64, f: impl Fn(u32, u32) -> u8) -> Shape {
         let px: Vec<u8> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| f(x, y)).collect();
         let img = crate::model::ImageData::new(w, h, w as f64 * mm, h as f64 * mm, &px);
-        Shape { id: "img".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, 10.0, 10.0], polylines: vec![img.outline()], hidden: false, image: Some(img), text: None, group: None }
+        Shape { id: "img".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, 10.0, 10.0], polylines: vec![img.outline()], hidden: false, image: Some(img), text: None, group: None, bridges: Vec::new(), measure: false }
     }
 
     fn image_project(shape: Shape) -> ProjectSnapshot {
@@ -836,7 +872,7 @@ mod tests {
         assert!(p.warnings.iter().any(|w| w.contains("não está no modo Imagem")), "{:?}", p.warnings);
         // vetor numa camada de imagem: avisado e ignorado
         let mut proj = image_project(photo(4, 4, 1.0, |_, _| 0));
-        proj.shapes.push(Shape { id: "v".into(), layer: 0, transform: IDENTITY, polylines: vec![square(0.0, 0.0, 5.0)], hidden: false, image: None, text: None, group: None });
+        proj.shapes.push(Shape { id: "v".into(), layer: 0, transform: IDENTITY, polylines: vec![square(0.0, 0.0, 5.0)], hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false });
         let p = plan(&proj, &dev);
         assert_eq!(p.blocks.len(), 1);
         assert!(p.warnings.iter().any(|w| w.contains("formas vetoriais")), "{:?}", p.warnings);

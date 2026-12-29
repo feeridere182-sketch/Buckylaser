@@ -230,6 +230,13 @@ fn check_page(file: ProjectSnapshot, warnings: &mut Vec<String>) -> Result<Proje
         if s.group.as_ref().is_some_and(|g| g.is_empty() || g.len() > 64) {
             return Err(bad("um objeto tem um grupo inválido".into()));
         }
+        if s.bridges.len() > crate::model::MAX_BRIDGES
+            || s.bridges.iter().any(|b| !b.x.is_finite() || !b.y.is_finite() || !(b.w > 0.0 && b.w <= crate::model::MAX_TAB_MM))
+        {
+            return Err(bad("um objeto tem pontes inválidas".into()));
+        }
+        // uma medida nunca pode ser gravada, mesmo que o arquivo diga outra coisa
+        s.hidden |= s.measure;
         if s.id.is_empty() || !ids.insert(s.id.clone()) {
             // ids repetidos quebrariam a seleção: dá um novo sem perder o objeto
             let mut n = i;
@@ -239,7 +246,7 @@ fn check_page(file: ProjectSnapshot, warnings: &mut Vec<String>) -> Result<Proje
             s.id = format!("r{n}");
             renamed += 1;
         }
-        if !seen.contains(&s.layer) {
+        if !s.measure && !seen.contains(&s.layer) {
             seen.insert(s.layer);
             layers.push(Layer::new(s.layer));
             warnings.push(format!("A camada {:02} não tinha configuração; foi criada com os valores padrão.", s.layer));
@@ -302,11 +309,11 @@ mod tests {
         ProjectSnapshot {
             layers: vec![l3, l0],
             shapes: vec![
-                Shape { id: "a".into(), layer: 0, transform: [2.0, 0.0, 0.0, 0.5, 30.0, 40.0], polylines: vec![sq.clone()], hidden: false, image: None, text: Some(crate::text::TextSpec { text: "Olá\nMundo".into(), family: "Arial".into(), size_mm: 12.0, bold: true, italic: false, align: crate::text::TextAlign::Center, letter_spacing_mm: 0.5, line_spacing: 1.2 }), group: None },
-                Shape { id: "b".into(), layer: 3, transform: IDENTITY, polylines: vec![sq], hidden: true, image: None, text: None, group: Some("g1".into()) },
+                Shape { id: "a".into(), layer: 0, transform: [2.0, 0.0, 0.0, 0.5, 30.0, 40.0], polylines: vec![sq.clone()], hidden: false, image: None, text: Some(crate::text::TextSpec { text: "Olá\nMundo".into(), family: "Arial".into(), size_mm: 12.0, bold: true, italic: false, align: crate::text::TextAlign::Center, letter_spacing_mm: 0.5, line_spacing: 1.2 }), group: None, bridges: Vec::new(), measure: false },
+                Shape { id: "b".into(), layer: 3, transform: IDENTITY, polylines: vec![sq], hidden: true, image: None, text: None, group: Some("g1".into()), bridges: Vec::new(), measure: false },
                 {
                     let img = crate::model::ImageData::new(2, 2, 8.0, 8.0, &[0, 64, 128, 255]);
-                    Shape { id: "c".into(), layer: 0, transform: IDENTITY, polylines: vec![img.outline()], hidden: false, image: Some(img), text: None, group: None }
+                    Shape { id: "c".into(), layer: 0, transform: IDENTITY, polylines: vec![img.outline()], hidden: false, image: Some(img), text: None, group: None, bridges: Vec::new(), measure: false }
                 },
             ],
         }
@@ -436,5 +443,20 @@ mod tests {
         let bytes = zip.finish().unwrap().into_inner();
         assert!(bytes.len() < 64 * 1024);
         assert!(matches!(from_bytes_limited(&bytes, 1024 * 1024), Err(ProjectFileError::TooBig(_))));
+    }
+
+    #[test]
+    fn hand_bridges_and_measures_come_back_and_a_measure_is_always_hidden() {
+        let line = crate::geom::Polyline { points: vec![crate::geom::Pt::new(0.0, 0.0), crate::geom::Pt::new(9.0, 0.0)], closed: false };
+        let shape = |id: &str| Shape { id: id.into(), layer: 5, transform: crate::model::IDENTITY, polylines: vec![line.clone()], hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false };
+        let cut = Shape { bridges: vec![crate::model::Bridge { x: 4.0, y: 0.0, w: 1.5 }], ..shape("a") };
+        let measure = Shape { layer: 9, measure: true, ..shape("m") };
+        let back = from_bytes(&to_bytes(&ProjectSnapshot { layers: vec![Layer::new(5)], shapes: vec![cut.clone(), measure] }, None).unwrap()).unwrap();
+        assert_eq!(back.project.shapes[0], cut);
+        assert!(back.project.shapes[1].measure && back.project.shapes[1].hidden);
+        // a medida não cria camada
+        assert_eq!((back.project.layers.len(), back.warnings.len()), (1, 0));
+        let bad = Shape { bridges: vec![crate::model::Bridge { x: 4.0, y: 0.0, w: -1.0 }], ..shape("a") };
+        assert!(from_bytes(&to_bytes(&ProjectSnapshot { layers: vec![Layer::new(5)], shapes: vec![bad] }, None).unwrap()).is_err());
     }
 }

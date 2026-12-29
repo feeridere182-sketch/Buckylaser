@@ -42,7 +42,7 @@ export function OptionsDialog({ onClose }: { onClose: () => void }) {
           <LangField />
           <p className="hint">A língua muda na hora, e nada do seu projeto é alterado.</p>
           <Toggle label="Modo simples" showLabel checked={simple} onChange={setSimple} />
-          <p className="hint">Esconde o que quase não se usa no começo: combinar formas, limpar linhas, editar nós, console e ajustes finos das camadas. Nada é perdido: o que já estava ajustado continua valendo.</p>
+          <p className="hint">Esconde o que quase não se usa no começo: combinar formas, limpar linhas, console e ajustes finos das camadas. Nada é perdido: o que já estava ajustado continua valendo.</p>
         </fieldset>
         <fieldset className="box">
           <legend>Máquina</legend>

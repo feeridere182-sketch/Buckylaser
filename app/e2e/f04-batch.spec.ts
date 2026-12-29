@@ -162,6 +162,9 @@ test.describe("F04 nomes e números", () => {
     const r = (await openBtn(page).boundingBox())!;
     expect(r.x + r.width).toBeLessThanOrEqual(1024);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
+    // quando os botões não cabem, descem para outra linha, inteiros
+    const cut = await page.locator(".topbar").evaluate((t) => { const o = t.getBoundingClientRect(); return [...t.querySelectorAll("button")].filter((b) => { const q = b.getBoundingClientRect(); return q.right > o.right || q.top < o.top || q.bottom > o.bottom; }).length; });
+    expect(cut).toBe(0);
     await openBtn(page).click();
     await expect(create(page)).toBeInViewport();
   });

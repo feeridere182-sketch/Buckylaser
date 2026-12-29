@@ -24,7 +24,7 @@ const toPath = (lines: Polyline[], t: Shape["transform"] = [1, 0, 0, 1, 0, 0]) =
 export function CombineDialog({ bridge, doc, selection, onDone, onCancel }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
-  const shapes = useMemo(() => { const sel = new Set(selection); return doc.shapes.filter((s) => sel.has(s.id)); }, [doc, selection]);
+  const shapes = useMemo(() => { const sel = new Set(selection); return doc.shapes.filter((s) => sel.has(s.id) && !s.measure); }, [doc, selection]);
   const [kind, setKind] = useState<Kind>(shapes.length > 1 ? "union" : "outline");
   const [side, setSide] = useState<"out" | "in">("out");
   const [distance, setDistance] = useState(3);

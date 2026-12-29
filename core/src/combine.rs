@@ -164,7 +164,7 @@ mod tests {
         Polyline { points: vec![Pt::new(x, y), Pt::new(x + s, y), Pt::new(x + s, y + s), Pt::new(x, y + s)], closed: true }
     }
     fn shape(polylines: Vec<Polyline>) -> Shape {
-        Shape { id: "a".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], polylines, hidden: false, image: None, text: None, group: None }
+        Shape { id: "a".into(), layer: 0, transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], polylines, hidden: false, image: None, text: None, group: None, bridges: Vec::new(), measure: false }
     }
     fn net(c: &Combined) -> f64 {
         // os furos saem no sentido contrário ao de fora

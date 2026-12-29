@@ -92,7 +92,13 @@ export type ImageData = { width_px: number; height_px: number; width_mm: number;
 /** Brilho e contraste em % (-100 a 100), gama de 0,1 a 5; `gray` continua sendo a foto original. */
 export type ImageAdjust = { brightness: number; contrast: number; gamma: number; invert: boolean };
 /** Numa imagem, `polylines` é só o retângulo dela (0,0)–(width_mm, height_mm). */
-export type Shape = { id: string; layer: number; transform: Transform; polylines: Polyline[]; hidden: boolean; image?: ImageData; text?: TextSpec; group?: string };
+export type Shape = { id: string; layer: number; transform: Transform; polylines: Polyline[]; hidden: boolean; image?: ImageData; text?: TextSpec; group?: string;
+  /** Pontes postas à mão. */
+  bridges?: Bridge[];
+  /** Medida deixada no desenho: uma linha de dois pontos, sempre com `hidden`, que nunca é gravada. */
+  measure?: boolean };
+/** Ponte: ponto no sistema da forma; largura em mm do projeto. */
+export type Bridge = { x: number; y: number; w: number };
 export type TextAlign = "left" | "center" | "right";
 /** Texto guardado na forma (para editar depois); as polilinhas são os contornos das letras. */
 export type TextSpec = {

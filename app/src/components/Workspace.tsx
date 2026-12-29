@@ -1,20 +1,26 @@
 // S04 Workspace: canvas com a área da máquina, grade, formas por camada,
 // seleção, arrasto, zoom e pan. Cores vêm dos tokens (CSS custom properties).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Bounds, Device, PlanSummary, Polyline, Pt, RasterPreview, Shape } from "../types";
 import type { Action, Doc } from "../project";
 import { layerModes, selectionAngle, selectionBounds, shapeBounds, withGroups } from "../project";
 import type { Drawn, Tool } from "../draw";
-import { drawShape } from "../draw";
+import { drawShape, isDrawTool } from "../draw";
 import { bitmapOf, fromB64 } from "../image";
 import type { Box, Guide } from "../snap";
 import { useKeys } from "../shortcuts";
 import { Icon } from "./Icon";
-import type { NodeAt } from "../nodes";
-import { closePath, cutAt, deleteNode, edgeNear, insertNode, moveNode, nodeNear, toLocal, toWorld } from "../nodes";
+import type { Bend, NodeAt, Part } from "../nodes";
+import { bend, bendHandles, boxPart, clip, closePath, cutAt, deleteNode, edgeNear, edgeNodes, edgesBetween, insertNode, moveNode, moveNodes, shownNodes, splitPart, straighten, stretchAt, toLocal, toWorld } from "../nodes";
 import { snapBox, snapPoint, snapTargets } from "../snap";
 import { locale } from "../i18n";
+import { snip, snipAt, snipPath, worldLines, type Snip } from "../trim";
+import { applyCorners, cornerPath, cornersOf, type Corner } from "../corners";
+import { CornerBar, loadCorner } from "./CornerBar";
+import { ahead, extendEnd, joinEnds, link, looseEnds, sameEnd, type End, type JoinHow } from "../join";
+import { addBridge, dropBridge, gapOf } from "../bridges";
+import { BridgeBar, JoinBar, MeasureBar } from "./ToolBars";
 
 type View = { zoom: number; panX: number; panY: number }; // zoom = px por mm
 type Props = {
@@ -36,6 +42,8 @@ type Props = {
   onDrawn?: () => void;
   /** Terminou de editar nós (botão Pronto). */
   onNodesDone?: () => void;
+  /** Duplo clique numa linha: abre a edição dela. */
+  onNodesOpen?: () => void;
   /** Ferramenta Texto: clicou em (x, y) mm, onde o texto novo vai começar. */
   onTextAt?: (p: Pt) => void;
   /** Duplo clique num texto ou numa imagem: editar. */
@@ -66,12 +74,12 @@ function rasterCanvas(r: RasterPreview, color: string) {
   return c;
 }
 
-export function Workspace({ doc, selection, device, preview, showPreview, head, jobBox, origin, tool = "select", sides = 6, onDrawn, onNodesDone, onTextAt, onEdit, dispatch, onCursor }: Props) {
+export function Workspace({ doc, selection, device, preview, showPreview, head, jobBox, origin, tool = "select", sides = 6, onDrawn, onNodesDone, onNodesOpen, onTextAt, onEdit, dispatch, onCursor }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ zoom: 2, panX: 40, panY: 40 });
   const [size, setSize] = useState({ w: 800, h: 600, measured: false });
-  const drag = useRef<null | MoveDrag | { kind: "pan"; sx: number; sy: number; px: number; py: number } | { kind: "draw"; start: Pt; targets: Box[] } | ScaleDrag | RotateDrag | NodeDrag>(null);
+  const drag = useRef<null | MoveDrag | { kind: "pan"; sx: number; sy: number; px: number; py: number } | { kind: "draw"; start: Pt; targets: Box[] } | ScaleDrag | RotateDrag | NodeDrag | PartDrag | BendDrag | BoxDrag>(null);
   // forma sendo desenhada agora (ainda fora do projeto)
   const [draft, setDraft] = useState<Drawn | null>(null);
   // encaixe: linhas-guia do arrasto atual, e se está ligado
@@ -84,11 +92,50 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
   const gridStep = view.zoom * 10 >= 6 ? 10 : 50;
   const snapping = snapOn || gridOn;
   const editing = tool === "nodes" && !showPreview;
-  const drawing = tool !== "select" && tool !== "nodes" && !showPreview;
-  // editar nós: a forma aberta e o ponto escolhido nela
+  const drawing = (isDrawTool(tool) || tool === "text") && !showPreview;
+  const trimming = tool === "trim" && !showPreview, cornering = tool === "corner" && !showPreview;
+  const joining = tool === "join" && !showPreview, bridging = tool === "bridge" && !showPreview, measuring = tool === "measure" && !showPreview;
+  /** Ferramentas de clicar, sem arrastar nem selecionar. */
+  const clicking = trimming || cornering || joining || bridging || measuring;
+  const seen = (s: Shape) => s.measure || !s.hidden && doc.layers.find((x) => x.index === s.layer)?.show !== false;
+  // tesoura: as linhas à vista e o pedaço que o clique tira
+  const lines = useMemo(() => (trimming || joining ? worldLines(doc.shapes.filter(seen)) : []), [trimming, joining, doc]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [cutHover, setCutHover] = useState<Snip | null>(null);
+  // cantos: os que dá para mexer, o que está sob o ponteiro e o aviso do último
+  const corners = useMemo(() => (cornering ? doc.shapes.filter((s) => seen(s) && !s.measure).flatMap((s) => cornersOf(s).map((c) => ({ id: s.id, c }))) : []), [cornering, doc]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [cornerHover, setCornerHover] = useState<{ id: string; c: Corner } | null>(null);
+  const [cornerSet, setCornerSet] = useState(loadCorner);
+  const [cornerMsg, setCornerMsg] = useState<string | null>(null);
+  const pressed = useRef<Pt | null>(null); // onde o botão desceu, para arrasto não valer como clique
+  useEffect(() => { setCutHover(null); setCornerHover(null); }, [doc, tool, showPreview]);
+  useEffect(() => setCornerMsg(null), [tool, cornerSet]);
+  // emendar: pontas soltas, a primeira escolhida e a que está sob o ponteiro
+  const ends = useMemo(() => (joining ? looseEnds(doc.shapes.filter(seen)) : []), [joining, doc]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [how, setHow] = useState<JoinHow>("line");
+  const [endA, setEndA] = useState<End | null>(null);
+  const [endHover, setEndHover] = useState<End | null>(null);
+  useEffect(() => { setEndA(null); setEndHover(null); }, [doc, tool, showPreview, how]);
+  // pontes: largura, onde cairia a próxima e o aviso
+  const [bridgeW, setBridgeW] = useState(() => { const v = Number(localStorage.getItem(BRIDGE_KEY)); return v >= 0.1 && v <= 20 ? v : 0.5; });
+  const [bridgeAt, setBridgeAt] = useState<{ id: string; p: Pt; old: number } | null>(null);
+  const [bridgeMsg, setBridgeMsg] = useState<string | null>(null);
+  useEffect(() => { setBridgeAt(null); }, [doc, tool, showPreview]);
+  useEffect(() => setBridgeMsg(null), [tool, bridgeW]);
+  // régua: os dois pontos e o ponteiro
+  const [rule, setRule] = useState<{ a: Pt; b: Pt | null } | null>(null);
+  const [ruleAt, setRuleAt] = useState<Pt | null>(null);
+  useEffect(() => { setRule(null); setRuleAt(null); }, [tool, showPreview]);
+  const chosen = corners.filter((x) => selection.includes(x.id));
+  // caixa de seleção sendo arrastada, e a forma sob o ponteiro
+  const [boxSel, setBoxSel] = useState<Box | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  // editar linhas: a forma aberta, o nó escolhido nela, ou o pedaço de linha escolhido
   const [nodeId, setNodeId] = useState<string | null>(null);
   const [node, setNode] = useState<NodeAt | null>(null);
-  useEffect(() => { setNode(null); setNodeId(tool === "nodes" ? selection.find((id) => doc.shapes.some((s) => s.id === id && !s.image)) ?? null : null); }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [partSel, setPart] = useState<Part | null>(null);
+  const [hoverPart, setHoverPart] = useState<string>("");
+  const opening = useRef<string | null>(null); // forma do duplo clique
+  useEffect(() => { setNode(null); setPart(null); setHoverPart(""); setHover(null); setNodeId(tool === "nodes" ? opening.current ?? selection.find((id) => doc.shapes.some((s) => s.id === id && !s.image)) ?? null : null); opening.current = null; }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps
   const nodeShape = editing ? doc.shapes.find((s) => s.id === nodeId) ?? null : null;
   // Desfazer pode ter tirado o ponto que estava escolhido
   const picked = node && nodeShape?.polylines[node[0]]?.points[node[1]] ? node : null;
@@ -96,6 +143,33 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
     if (!nodeShape || !polylines) return;
     dispatch({ type: "set_points", id: nodeShape.id, polylines, commit: true });
     setNode(next);
+    setPart(null);
+  };
+  const part = partSel && nodeShape?.polylines === partSel.base ? partSel : null;
+  const shown = useMemo(() => (nodeShape ? shownNodes(nodeShape, view.zoom) : []), [nodeShape, view.zoom]);
+  const bends = useMemo(() => (nodeShape && part ? bendHandles(nodeShape, part, view.zoom) : []), [nodeShape, part, view.zoom]);
+  const bendUnder = (mm: Pt) => bends.find((h) => Math.hypot(h.p.x - mm.x, h.p.y - mm.y) * view.zoom <= HANDLE_HIT + 2) ?? null;
+  /** Nó que aparece na tela, sob o ponteiro. */
+  const nodeUnder = (mm: Pt): NodeAt | null => {
+    let best: NodeAt | null = null, d = NODE_HIT / view.zoom;
+    for (const at of nodeShape ? [...shown, ...(picked ? [picked] : [])] : []) {
+      const w = toWorld(nodeShape!, nodeShape!.polylines[at[0]].points[at[1]]), q = Math.hypot(w.x - mm.x, w.y - mm.y);
+      if (q <= d) { d = q; best = at; }
+    }
+    return best;
+  };
+  /** O pedaço andou `by` mm: a forma nova e o que segue escolhido nela. */
+  const movePart = (s: Shape, p: Part, by: Pt): Part => {
+    const from = p.nodes.length ? p.base : p.lines, nodes = p.nodes.length ? p.nodes : edgeNodes(p.lines, p.edges);
+    const lines = moveNodes(s, from, nodes, by);
+    return { base: lines, lines, nodes, edges: p.nodes.length ? edgesBetween(lines, nodes) : p.edges };
+  };
+  const dropPart = (keep: boolean) => {
+    if (!nodeShape || !part) return;
+    const { piece, rest } = splitPart(part);
+    dispatch({ type: "split_shape", id: nodeShape.id, rest, piece: keep ? piece : [] });
+    setPart(null);
+    if (keep || !rest.length) onNodesDone?.(); // o pedaço separado já fica selecionado, pronto para mover ou trocar de camada
   };
   const [cursorStyle, setCursorStyle] = useState<string | undefined>(undefined);
   const spaceDown = useRef(false);
@@ -151,12 +225,54 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
     g.strokeStyle = css("--color-work-area-edge");
     g.strokeRect(X(0) + 0.5, Y(0) + 0.5, device.width_mm * zoom, device.height_mm * zoom);
 
+    const line = (pts: Pt[]) => { g.beginPath(); pts.forEach((p, i) => (i === 0 ? g.moveTo(X(p.x), Y(p.y)) : g.lineTo(X(p.x), Y(p.y)))); g.stroke(); };
+    const drawBridge = (path: Pt[], clear: string | null) => {
+      const color = g.strokeStyle, width = g.lineWidth;
+      if (clear) { g.strokeStyle = clear; g.lineWidth = 4; line(path); }
+      g.strokeStyle = css("--color-success");
+      g.lineWidth = 2.5;
+      for (const [p, q] of [[path[0], path[1]], [path[path.length - 1], path[path.length - 2]]]) {
+        const L = Math.hypot(q.x - p.x, q.y - p.y) || 1, nx = (-(q.y - p.y) / L) * 6, ny = ((q.x - p.x) / L) * 6;
+        g.beginPath();
+        g.moveTo(X(p.x) - nx, Y(p.y) - ny);
+        g.lineTo(X(p.x) + nx, Y(p.y) + ny);
+        g.stroke();
+      }
+      g.strokeStyle = color;
+      g.lineWidth = width;
+    };
+    /** Linha de medida: setas nas pontas e o tamanho escrito no meio. */
+    const drawRule = (p: Pt, q: Pt, color: string) => {
+      const ax = X(p.x), ay = Y(p.y), bx = X(q.x), by = Y(q.y), L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L;
+      g.strokeStyle = color;
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.moveTo(ax, ay);
+      g.lineTo(bx, by);
+      for (const [x, y, s] of [[ax, ay, 1], [bx, by, -1]]) {
+        g.moveTo(x - uy * 7, y + ux * 7);
+        g.lineTo(x + uy * 7, y - ux * 7);
+        if (L > 30) { g.moveTo(x + s * (ux * 8 - uy * 4), y + s * (uy * 8 + ux * 4)); g.lineTo(x, y); g.lineTo(x + s * (ux * 8 + uy * 4), y + s * (uy * 8 - ux * 4)); }
+      }
+      g.stroke();
+      const label = `${fmt2(Math.hypot(q.x - p.x, q.y - p.y))} mm`;
+      g.font = `12px ${css("--font-mono") || "monospace"}`;
+      const w = g.measureText(label).width, out = L < w + 30 ? 18 : 0; // medida curta: o número vai para o lado
+      const tx = (ax + bx) / 2 + uy * out * (Math.abs(uy) > 0.5 ? w / 24 : 1), ty = (ay + by) / 2 - Math.abs(ux) * out;
+      g.fillStyle = css("--color-surface");
+      g.fillRect(tx - w / 2 - 4, ty - 9, w + 8, 18);
+      g.fillStyle = css("--color-text");
+      g.fillText(label, tx - w / 2, ty + 4);
+    };
+
     // formas
     const layerOf = new Map(doc.layers.map((l) => [l.index, l]));
     g.lineWidth = 1.5;
     g.lineJoin = "round";
+    const dims: [Pt, Pt][] = [];
     for (const s of doc.shapes) {
       const l = layerOf.get(s.layer);
+      if (s.measure) { dims.push([toWorld(s, s.polylines[0].points[0]), toWorld(s, s.polylines[0].points[1])]); continue; }
       if (s.hidden || (l && !l.show)) continue;
       g.globalAlpha = showPreview || (l && !l.output) ? 0.35 : 1;
       g.strokeStyle = layerColor(s.layer);
@@ -191,8 +307,11 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
       }
       trace(false);
       g.stroke();
+      // pontes: a linha some no vão, entre dois risquinhos
+      if (!showPreview) for (const b of s.bridges ?? []) { const gap = gapOf(s, b); if (gap) drawBridge(gap.path, css("--color-work-area")); }
     }
     g.globalAlpha = 1;
+    if (!showPreview) for (const [p, q] of dims) drawRule(p, q, css("--color-text"));
 
     // preview: cortes e deslocamentos
     if (showPreview && preview) {
@@ -219,9 +338,91 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
       g.setLineDash([]);
     }
 
+    // sob o ponteiro: é esta linha que o clique vai pegar
+    const glow = (s: Shape, lines: Polyline[], take: ((k: number, i: number) => boolean) | null, width: number) => {
+      g.strokeStyle = css("--color-selection");
+      g.lineWidth = width;
+      g.beginPath();
+      lines.forEach((pl, k) => pl.points.forEach((p, i) => {
+        const q = pl.points[i + 1] ?? (pl.closed ? pl.points[0] : null);
+        if (!q || (take && !take(k, i))) return;
+        const a = toWorld(s, p), b = toWorld(s, q);
+        g.moveTo(X(a.x), Y(a.y));
+        g.lineTo(X(b.x), Y(b.y));
+      }));
+      g.stroke();
+    };
+    const under = hover && !showPreview && !editing && !selection.includes(hover) ? doc.shapes.find((s) => s.id === hover) : null;
+    if (under) glow(under, under.polylines, null, 3);
+    if (nodeShape && hoverPart) { const on = new Set(hoverPart.split(",")); glow(nodeShape, nodeShape.polylines, (k, i) => on.has(`${k}:${i}`), 3); }
+    if (nodeShape && part) glow(nodeShape, part.lines, (k, i) => part.edges.has(`${k}:${i}`), 5);
+
+    // tesoura: o que vai sair
+    const cutShape = cutHover && doc.shapes.find((s) => s.id === cutHover.id);
+    if (cutShape) {
+      g.strokeStyle = css("--color-danger");
+      g.lineWidth = 5;
+      g.beginPath();
+      for (const pl of snipPath(cutShape, cutHover)) {
+        pl.points.forEach((p, i) => (i === 0 ? g.moveTo(X(p.x), Y(p.y)) : g.lineTo(X(p.x), Y(p.y))));
+        if (pl.closed) g.closePath();
+      }
+      g.stroke();
+    }
+
+    // cantos: um ponto em cada um, e como fica o que está sob o ponteiro
+    if (cornering) {
+      const dots = chosen.length ? chosen : corners;
+      g.fillStyle = css("--color-handle");
+      g.strokeStyle = css("--color-selection");
+      g.lineWidth = 1.5;
+      if (dots.length <= MAX_DOTS) for (const { c } of dots) { g.beginPath(); g.arc(X(c.p.x), Y(c.p.y), 3.5, 0, Math.PI * 2); g.fill(); g.stroke(); }
+      if (cornerHover) {
+        g.lineWidth = 4;
+        g.beginPath();
+        cornerPath(cornerHover.c, cornerSet.style, cornerSet.size).points.forEach((p, i) => (i === 0 ? g.moveTo(X(p.x), Y(p.y)) : g.lineTo(X(p.x), Y(p.y))));
+        g.stroke();
+      }
+    }
+
+    // emendar: as pontas soltas, e como fica a ligação
+    if (joining) {
+      g.strokeStyle = css("--color-selection");
+      g.lineWidth = 3;
+      if (endHover) {
+        const to = how === "extend" ? ahead(lines, endHover) : null;
+        if (to) line([endHover.p, to]);
+        else if (endA && how !== "extend" && !sameEnd(endA, endHover)) line(link(endA, endHover, how));
+      }
+      g.lineWidth = 2;
+      for (const e of ends) {
+        const on = (endA && sameEnd(endA, e)) || (endHover && sameEnd(endHover, e));
+        g.fillStyle = css(on ? "--color-selection" : "--color-handle");
+        g.beginPath();
+        g.arc(X(e.p.x), Y(e.p.y), on ? 6.5 : 5, 0, Math.PI * 2);
+        g.fill();
+        g.stroke();
+      }
+    }
+
+    // pontes: onde cairia a próxima, ou a que sai
+    const onBridge = bridgeAt && doc.shapes.find((s) => s.id === bridgeAt.id);
+    if (onBridge) {
+      const old = onBridge.bridges?.[bridgeAt.old], gap = gapOf(onBridge, old ?? { ...toLocal(onBridge, bridgeAt.p), w: bridgeW });
+      if (gap && old) { g.strokeStyle = css("--color-danger"); g.lineWidth = 5; line(gap.path); }
+      else if (gap) drawBridge(gap.path, null);
+    }
+
+    // régua
+    if (measuring) {
+      const to = rule && (rule.b ?? ruleAt);
+      if (rule && to && Math.hypot(to.x - rule.a.x, to.y - rule.a.y) > 1e-9) drawRule(rule.a, to, css("--color-selection"));
+      if (ruleAt) { g.strokeStyle = css("--color-selection"); g.lineWidth = 2; g.beginPath(); g.arc(X(ruleAt.x), Y(ruleAt.y), 5, 0, Math.PI * 2); g.stroke(); }
+    }
+
     // seleção
     const sb = selectionBounds(doc, selection);
-    if (sb && !showPreview && !editing) {
+    if (sb && !showPreview && !editing && !clicking) {
       g.strokeStyle = css("--color-selection");
       g.lineWidth = 1.5;
       g.setLineDash([5, 4]);
@@ -248,14 +449,39 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
     if (nodeShape) {
       g.strokeStyle = css("--color-selection");
       g.lineWidth = 1.5;
-      nodeShape.polylines.forEach((pl, k) => pl.points.forEach((p, i) => {
-        const w = toWorld(nodeShape, p), on = picked?.[0] === k && picked[1] === i, r = on ? 5 : 3.5;
+      for (const [k, i] of picked && !shown.some((n) => n[0] === picked[0] && n[1] === picked[1]) ? [...shown, picked] : shown) {
+        const w = toWorld(nodeShape, nodeShape.polylines[k].points[i]), on = picked?.[0] === k && picked[1] === i, r = on ? 5 : 3.5;
         const x = X(w.x), y = Y(w.y);
-        if (x < -8 || y < -8 || x > size.w + 8 || y > size.h + 8) return;
+        if (x < -8 || y < -8 || x > size.w + 8 || y > size.h + 8) continue;
         g.fillStyle = css(on ? "--color-selection" : "--color-handle");
         g.fillRect(x - r, y - r, r * 2, r * 2);
         g.strokeRect(x - r, y - r, r * 2, r * 2);
-      }));
+      }
+    }
+
+    // bolinhas de dobrar; enquanto se puxa uma, só ela
+    const pull = drag.current?.kind === "bend" && drag.current.started ? drag.current : null;
+    for (const { p } of pull ? [{ p: pull.now }] : bends) {
+      g.fillStyle = css(pull ? "--color-selection" : "--color-handle");
+      g.strokeStyle = css("--color-selection");
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(X(p.x), Y(p.y), 5.5, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+    }
+
+    // caixa de seleção
+    if (boxSel) {
+      const x = X(boxSel.minX), y = Y(boxSel.minY), w = (boxSel.maxX - boxSel.minX) * zoom, h = (boxSel.maxY - boxSel.minY) * zoom;
+      g.strokeStyle = g.fillStyle = css("--color-selection");
+      g.globalAlpha = 0.12;
+      g.fillRect(x, y, w, h);
+      g.globalAlpha = 1;
+      g.lineWidth = 1;
+      g.setLineDash([4, 3]);
+      g.strokeRect(x, y, w, h);
+      g.setLineDash([]);
     }
 
     // guias do encaixe
@@ -317,35 +543,132 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
       g.arc(X(head.x), Y(head.y), 5, 0, Math.PI * 2);
       g.fill();
     }
-  }, [doc, selection, device, view, size, preview, showPreview, head, jobBox, origin, draft, guides, editing, nodeShape, picked?.[0], picked?.[1]]);
+  }, [doc, selection, device, view, size, preview, showPreview, head, jobBox, origin, draft, guides, editing, nodeShape, shown, part, bends, hover, hoverPart, boxSel, picked?.[0], picked?.[1], cutHover, cornering, corners, cornerHover, cornerSet, joining, ends, endA, endHover, how, lines, bridgeAt, bridgeW, measuring, rule, ruleAt]);
 
   // ---------- interação ----------
-  const hit = (mm: { x: number; y: number }) => {
-    const tol = 5 / view.zoom;
-    for (let i = doc.shapes.length - 1; i >= 0; i--) {
-      const s = doc.shapes[i];
-      const l = doc.layers.find((x) => x.index === s.layer);
-      if (s.hidden || (l && !l.show)) continue;
-      const b = shapeBounds(s);
-      if (mm.x < b.minX - tol || mm.x > b.maxX + tol || mm.y < b.minY - tol || mm.y > b.maxY + tol) continue;
-      const [a, bb, c, d, e, f] = s.transform;
-      for (const pl of s.polylines) {
-        const pts = pl.points.map((p) => ({ x: a * p.x + c * p.y + e, y: bb * p.x + d * p.y + f }));
-        const ring = pl.closed ? [...pts, pts[0]] : pts;
-        for (let k = 1; k < ring.length; k++) if (distToSeg(mm, ring[k - 1], ring[k]) <= tol) return s.id;
-      }
+  const hit = (mm: Pt) => {
+    const tol = LINE_HIT / view.zoom;
+    const near = doc.shapes.filter((s) => {
+      const b = boundsOf(s);
+      return mm.x >= b.minX - tol && mm.x <= b.maxX + tol && mm.y >= b.minY - tol && mm.y <= b.maxY + tol && seen(s);
+    }).reverse(); // a de cima primeiro
+    // a linha mais perto do ponteiro ganha; empatadas, a de cima
+    let best: string | null = null, d = tol + 1e-9;
+    for (const s of near) {
+      const e = edgeNear(s, mm, d), q = e && Math.hypot(e.p.x - mm.x, e.p.y - mm.y);
+      if (q !== null && q < d - 1e-9) { d = q; best = s.id; }
+    }
+    if (best) return best;
+    for (const s of near) {
       // texto: clicar em qualquer ponto da caixa seleciona (as letras são finas demais para acertar o contorno)
       if (s.text) return s.id;
+      const p = toLocal(s, mm);
       // imagem: clicar em qualquer ponto dela seleciona
-      if (s.image) {
-        const det = a * d - bb * c, X = mm.x - e, Y = mm.y - f;
-        const lx = (d * X - c * Y) / det, ly = (-bb * X + a * Y) / det;
-        if (lx >= 0 && ly >= 0 && lx <= s.image.width_mm && ly <= s.image.height_mm) return s.id;
-      }
+      if (s.image && p.x >= 0 && p.y >= 0 && p.x <= s.image.width_mm && p.y <= s.image.height_mm) return s.id;
+      // preenchimento: clicar na parte pintada seleciona
+      const l = doc.layers.find((x) => x.index === s.layer);
+      if (l && layerModes(l).includes("fill") && inside(s.polylines, p)) return s.id;
       // formas pequenas: clicar dentro da caixa também seleciona
+      const b = boundsOf(s);
       if ((b.maxX - b.minX) * view.zoom < 24 && (b.maxY - b.minY) * view.zoom < 24) return s.id;
     }
     return null;
+  };
+  /** Formas que a caixa toca. */
+  const inBox = (r: Box) => doc.shapes.filter((s) => {
+    const b = boundsOf(s);
+    if (b.maxX < r.minX || b.minX > r.maxX || b.maxY < r.minY || b.minY > r.maxY || !seen(s)) return false;
+    if (s.text || s.image) return true;
+    return s.polylines.some((pl) => {
+      const w = pl.points.map((p) => toWorld(s, p));
+      return w.some((p, i) => { const q = w[i + 1] ?? (pl.closed ? w[0] : null); return !!q && !!clip(p, q, r); });
+    });
+  }).map((s) => s.id);
+
+  const cutUnder = (mm: Pt): Snip | null => {
+    const s = doc.shapes.find((x) => x.id === hit(mm) && !x.image && !x.measure), edge = s && edgeNear(s, mm, LINE_HIT / view.zoom);
+    return s && edge ? snipAt(lines, s.id, edge.at, edge.p) : null;
+  };
+  const cornerUnder = (mm: Pt) => {
+    let best: (typeof corners)[number] | null = null, d = CORNER_HIT / view.zoom;
+    for (const x of corners) { const q = Math.hypot(x.c.p.x - mm.x, x.c.p.y - mm.y); if (q < d) { d = q; best = x; } }
+    return best;
+  };
+  const endUnder = (mm: Pt) => {
+    let best: End | null = null, d = CORNER_HIT / view.zoom;
+    for (const e of ends) { const q = Math.hypot(e.p.x - mm.x, e.p.y - mm.y); if (q < d && !(endA && sameEnd(endA, e))) { d = q; best = e; } }
+    return best;
+  };
+  /** Linha sob o ponteiro, e a ponte que já está ali (-1 = nenhuma). */
+  const bridgeUnder = (mm: Pt) => {
+    const s = doc.shapes.find((x) => x.id === hit(mm) && !x.image && !x.measure), edge = s && edgeNear(s, mm, LINE_HIT / view.zoom);
+    if (!s || !edge) return null;
+    const old = (s.bridges ?? []).findIndex((b) => { const w = toWorld(s, b); return Math.hypot(w.x - mm.x, w.y - mm.y) <= Math.max(b.w / 2, LINE_HIT / view.zoom); });
+    return { id: s.id, p: edge.p, old };
+  };
+  /** Ponto da régua: gruda nos nós, no centro das peças e nas linhas. Com Shift, só na horizontal ou na vertical. */
+  const rulePoint = (mm: Pt, shift: boolean): Pt => {
+    const tol = NODE_HIT / view.zoom, near = doc.shapes.filter((s) => { const b = boundsOf(s); return seen(s) && !s.measure && mm.x > b.minX - tol && mm.x < b.maxX + tol && mm.y > b.minY - tol && mm.y < b.maxY + tol; });
+    let p = mm, d = tol;
+    for (const s of near) {
+      const b = boundsOf(s), mid = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+      for (const q of [mid, ...s.polylines.flatMap((pl) => pl.points.map((x) => toWorld(s, x)))]) { const k = Math.hypot(q.x - mm.x, q.y - mm.y); if (k < d) { d = k; p = q; } }
+    }
+    if (p === mm) for (const s of near) { const e = edgeNear(s, mm, d); if (e) { d = Math.hypot(e.p.x - mm.x, e.p.y - mm.y); p = e.p; } }
+    if (shift && rule && !rule.b) p = Math.abs(p.x - rule.a.x) > Math.abs(p.y - rule.a.y) ? { x: p.x, y: rule.a.y } : { x: rule.a.x, y: p.y };
+    return p;
+  };
+  /** Muda os cantos dados, de uma vez só no Desfazer. */
+  const makeCorners = (list: typeof corners) => {
+    let small = 0;
+    const shapes = doc.shapes.map((s) => {
+      const mine = list.filter((x) => x.id === s.id).map((x) => x.c);
+      if (!mine.length) return s;
+      const made = applyCorners(s, mine, cornerSet.style, cornerSet.size), { text: _, ...plain } = s;
+      small += made.small;
+      return { ...plain, polylines: made.polylines };
+    });
+    dispatch({ type: "set_shapes", shapes });
+    setCornerMsg(small ? "O lado é curto para esse tamanho: ficou o maior que coube." : null);
+  };
+  /** Clique com uma ferramenta de clicar. */
+  const onClick = (e: React.MouseEvent) => {
+    const from = pressed.current;
+    pressed.current = null;
+    if (!clicking || !from || Math.hypot(e.clientX - from.x, e.clientY - from.y) > DRAG_MIN) return;
+    const r = canvasRef.current!.getBoundingClientRect(), mm = toMm(e.clientX - r.left, e.clientY - r.top);
+    if (trimming) {
+      const cut = cutUnder(mm);
+      if (cut) dispatch({ type: "set_shapes", shapes: snip(doc.shapes, cut) });
+      return;
+    }
+    if (joining) {
+      const e2 = endUnder(mm);
+      if (!e2) { setEndA(null); return; }
+      if (how === "extend") { const to = ahead(lines, e2); if (to) dispatch({ type: "set_shapes", shapes: extendEnd(doc.shapes, e2, to) }); return; }
+      if (endA) dispatch({ type: "set_shapes", shapes: joinEnds(doc.shapes, endA, e2, how) }); else setEndA(e2);
+      return;
+    }
+    if (bridging) {
+      const b = bridgeUnder(mm), s = b && doc.shapes.find((x) => x.id === b.id);
+      if (!b || !s) return;
+      const made = b.old >= 0 ? dropBridge(s, b.old) : addBridge(s, b.p, bridgeW);
+      if (typeof made === "string") { setBridgeMsg(made); return; }
+      const l = doc.layers.find((x) => x.index === s.layer);
+      setBridgeMsg(l && !layerModes(l).includes("line") ? "Pontes só valem em camada de Linha, e esta é de outro modo." : null);
+      dispatch({ type: "set_shapes", shapes: doc.shapes.map((x) => (x.id === s.id ? made : x)) });
+      return;
+    }
+    if (measuring) {
+      const p = rulePoint(mm, e.shiftKey);
+      setRule(!rule || rule.b ? { a: p, b: null } : Math.hypot(p.x - rule.a.x, p.y - rule.a.y) > 1e-6 ? { a: rule.a, b: p } : rule);
+      return;
+    }
+    const at = cornerUnder(mm);
+    if (at) { makeCorners([at]); return; }
+    // fora de um canto: escolhe a peça, para o botão Todos os cantos
+    const id = hit(mm), unit = id ? withGroups(doc, [id]) : [];
+    dispatch({ type: "select", ids: e.shiftKey ? [...new Set([...selection, ...unit])] : unit });
   };
 
   /** Alça de redimensionar sob o ponteiro (coordenadas da tela), se houver. */
@@ -400,18 +723,48 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
       drag.current = { kind: "draw", start: drawPoint(mm, targets, false).p, targets };
       return;
     }
+    if (clicking) { pressed.current = { x: e.clientX, y: e.clientY }; return; }
     if (editing) {
-      const at = nodeShape && nodeNear(nodeShape, mm, NODE_HIT / view.zoom);
-      if (nodeShape && at) {
+      const pull = bendUnder(mm);
+      if (nodeShape && part && pull) {
+        drag.current = { kind: "bend", id: nodeShape.id, part, handle: pull, start: mm, now: pull.p, started: false };
+        return;
+      }
+      const at = nodeUnder(mm);
+      if (nodeShape && at && !e.shiftKey) {
         const p = toWorld(nodeShape, nodeShape.polylines[at[0]].points[at[1]]);
         setNode(at);
+        setPart(null);
         drag.current = { kind: "node", id: nodeShape.id, lines: nodeShape.polylines, at, start: mm, grab: { x: mm.x - p.x, y: mm.y - p.y }, targets: [...targetsFor([nodeShape.id]), ...(snapOn ? pointTargets(nodeShape, at) : [])], started: false };
         return;
       }
       setNode(null);
-      // clicar noutra forma abre os nós dela
-      const id = hit(mm);
-      if (id && id !== nodeId && !doc.shapes.find((s) => s.id === id)?.image) { setNodeId(id); dispatch({ type: "select", ids: withGroups(doc, [id]) }); }
+      setHoverPart("");
+      // o trecho sob o ponteiro; se não for desta forma, abre a outra e já pega o trecho dela
+      const tol = LINE_HIT / view.zoom;
+      const id = nodeShape && edgeNear(nodeShape, mm, tol) ? nodeShape.id : hit(mm);
+      const s = doc.shapes.find((x) => x.id === id && !x.image && !x.measure);
+      if (!s) {
+        if (!e.shiftKey) setPart(null);
+        drag.current = { kind: "box", start: mm, add: e.shiftKey };
+        return;
+      }
+      if (s.id !== nodeId) { setNodeId(s.id); dispatch({ type: "select", ids: withGroups(doc, [s.id]) }); }
+      const old = s.id === nodeId ? part : null, lines = old?.lines ?? s.polylines;
+      const edge = edgeNear({ ...s, polylines: lines }, mm, tol);
+      if (!edge) { setPart(null); return; }
+      const k = `${edge.at[0]}:${edge.at[1]}`;
+      if (old && !e.shiftKey && old.edges.has(k)) { drag.current = { kind: "part", id: s.id, part: old, start: mm, box: null, targets: [], started: false }; return; }
+      if (old && e.shiftKey) {
+        // Shift soma o trecho, ou tira se já estava
+        const more = stretchAt(lines, edge.at), edges = new Set(old.edges), off = old.edges.has(k);
+        more.forEach((x) => (off ? edges.delete(x) : edges.add(x)));
+        setPart(edges.size ? { ...old, edges, nodes: [] } : null);
+        return;
+      }
+      const at0 = edgeNear(s, mm, tol)!.at, next: Part = { base: s.polylines, lines: s.polylines, edges: stretchAt(s.polylines, at0), nodes: [] };
+      setPart(next);
+      drag.current = { kind: "part", id: s.id, part: next, start: mm, box: null, targets: [], started: false };
       return;
     }
     const sb = selectionBounds(doc, selection);
@@ -436,8 +789,9 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
       const ids = e.shiftKey ? (selection.includes(id) ? selection.filter((x) => !unit.includes(x)) : [...selection, ...unit]) : selection.includes(id) ? selection : unit;
       dispatch({ type: "select", ids });
       drag.current = { kind: "move", start: mm, box: null, targets: [], applied: { x: 0, y: 0 } };
-    } else if (!e.shiftKey) {
-      dispatch({ type: "select", ids: [] });
+    } else {
+      if (!e.shiftKey) dispatch({ type: "select", ids: [] });
+      drag.current = { kind: "box", start: mm, add: e.shiftKey };
     }
   };
   const onPointerMove = (e: React.PointerEvent) => {
@@ -446,7 +800,58 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
     const mm = toMm(cx, cy);
     onCursor(mm);
     const d = drag.current;
-    if (!d && editing) { setCursorStyle(nodeShape && nodeNear(nodeShape, mm, NODE_HIT / view.zoom) ? "move" : undefined); return; }
+    if (!d && trimming) { const cut = cutUnder(mm); setCutHover(cut); setCursorStyle(cut ? "pointer" : "crosshair"); return; }
+    if (!d && joining) { const e2 = endUnder(mm); setEndHover(e2); setCursorStyle(e2 ? "pointer" : undefined); return; }
+    if (!d && bridging) { const b = bridgeUnder(mm); setBridgeAt(b); setCursorStyle(b ? "pointer" : undefined); return; }
+    if (!d && measuring) { setRuleAt(rulePoint(mm, e.shiftKey)); setCursorStyle("crosshair"); return; }
+    if (!d && cornering) { const at = cornerUnder(mm); setCornerHover(at); setCursorStyle(at || hit(mm) ? "pointer" : undefined); return; }
+    if (!d && editing) {
+      if (bendUnder(mm)) { setHoverPart(""); setCursorStyle("grab"); return; }
+      const at = nodeUnder(mm), edge = !at && nodeShape ? edgeNear(nodeShape, mm, LINE_HIT / view.zoom) : null;
+      setHoverPart(edge && nodeShape ? [...stretchAt(nodeShape.polylines, edge.at)].join(",") : "");
+      setCursorStyle(at || edge ? "move" : hit(mm) ? "pointer" : undefined);
+      return;
+    }
+    if (d?.kind === "box") {
+      if (Math.hypot(mm.x - d.start.x, mm.y - d.start.y) * view.zoom < DRAG_MIN) { setBoxSel(null); return; }
+      setBoxSel(boxOf(d.start, mm));
+      return;
+    }
+    if (d?.kind === "bend") {
+      if (!nodeShape || nodeShape.id !== d.id) return;
+      let by = { x: mm.x - d.start.x, y: mm.y - d.start.y };
+      if (!d.started) {
+        if (Math.hypot(by.x, by.y) * view.zoom < DRAG_MIN) return;
+        d.started = true;
+        dispatch({ type: "begin_drag" });
+      }
+      if (e.shiftKey) { if (Math.abs(by.x) > Math.abs(by.y)) by = { x: by.x, y: 0 }; else by = { x: 0, y: by.y }; }
+      d.now = { x: d.handle.p.x + by.x, y: d.handle.p.y + by.y };
+      const next = bend(nodeShape, d.part, d.handle, by);
+      dispatch({ type: "set_points", id: d.id, polylines: next.lines, commit: false });
+      setPart({ ...next, base: next.lines });
+      return;
+    }
+    if (d?.kind === "part") {
+      if (!nodeShape || nodeShape.id !== d.id) return;
+      let dx = mm.x - d.start.x, dy = mm.y - d.start.y;
+      if (!d.started) {
+        if (Math.hypot(dx, dy) * view.zoom < DRAG_MIN) return;
+        d.started = true;
+        const from = d.part.nodes.length ? d.part.base : d.part.lines, at = d.part.nodes.length ? d.part.nodes : edgeNodes(d.part.lines, d.part.edges);
+        d.box = shapeBounds({ ...nodeShape, polylines: [{ closed: false, points: at.map(([k, i]) => from[k].points[i]) }] });
+        d.targets = targetsFor([d.id]);
+        dispatch({ type: "begin_drag" });
+      }
+      if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } // Shift: só na horizontal ou na vertical
+      const q = snapping && !e.shiftKey && !e.ctrlKey && !e.metaKey && d.box ? snapBox({ minX: d.box.minX + dx, minY: d.box.minY + dy, maxX: d.box.maxX + dx, maxY: d.box.maxY + dy }, d.targets, snapTol, snapGrid) : null;
+      setGuides(q?.guides ?? []);
+      const next = movePart(nodeShape, d.part, { x: dx + (q?.dx ?? 0), y: dy + (q?.dy ?? 0) });
+      dispatch({ type: "set_points", id: d.id, polylines: next.base, commit: false });
+      setPart(next.edges.size ? next : null);
+      setHoverPart("");
+      return;
+    }
     if (d?.kind === "node") {
       if (!nodeShape || nodeShape.id !== d.id) return;
       if (!d.started) {
@@ -460,11 +865,17 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
       dispatch({ type: "set_points", id: d.id, polylines: moveNode(d.lines, d.at, toLocal(nodeShape, q.p)), commit: false });
       return;
     }
-    if (!d) { setCursorStyle(drawing ? (tool === "text" ? "text" : "crosshair") : onRotateHandle(cx, cy) ? "grab" : handleCursor(handleAt(cx, cy))); return; }
+    if (!d) {
+      const handle = drawing ? undefined : onRotateHandle(cx, cy) ? "grab" : handleCursor(handleAt(cx, cy));
+      const over = drawing || showPreview || handle ? null : hit(mm);
+      setHover(over);
+      setCursorStyle(handle ?? (over ? "move" : undefined));
+      return;
+    }
     if (d.kind === "draw") {
       const q = drawPoint(mm, d.targets, e.shiftKey);
       setGuides(q.guides);
-      if (tool !== "select" && tool !== "text" && tool !== "nodes") setDraft(drawShape(tool, d.start, q.p, { shift: e.shiftKey, fromCenter: e.ctrlKey || e.metaKey }, sides));
+      if (isDrawTool(tool)) setDraft(drawShape(tool, d.start, q.p, { shift: e.shiftKey, fromCenter: e.ctrlKey || e.metaKey }, sides));
       return;
     }
     if (d.kind === "rotate") {
@@ -515,7 +926,16 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
     const d = drag.current;
     drag.current = null;
     setGuides([]);
-    if (d?.kind !== "draw" || tool === "select" || tool === "text" || tool === "nodes") return;
+    if (d?.kind === "bend" && d.started) setPart((p) => (p ? { ...p } : p)); // volta a mostrar todas as bolinhas
+    if (d?.kind === "box") {
+      setBoxSel(null);
+      const r = canvasRef.current!.getBoundingClientRect(), mm = toMm(e.clientX - r.left, e.clientY - r.top), box = boxOf(d.start, mm);
+      if (Math.hypot(mm.x - d.start.x, mm.y - d.start.y) * view.zoom < DRAG_MIN) return;
+      if (!editing) { const ids = withGroups(doc, inBox(box)); dispatch({ type: "select", ids: d.add ? [...new Set([...selection, ...ids])] : ids }); return; }
+      if (nodeShape) setPart(boxPart(nodeShape, box, d.add ? part : null) ?? (d.add ? part : null));
+      return;
+    }
+    if (d?.kind !== "draw" || !isDrawTool(tool)) return;
     const r = canvasRef.current!.getBoundingClientRect();
     const made = drawShape(tool, d.start, drawPoint(toMm(e.clientX - r.left, e.clientY - r.top), d.targets, e.shiftKey).p, { shift: e.shiftKey, fromCenter: e.ctrlKey || e.metaKey }, sides);
     setDraft(null);
@@ -549,11 +969,19 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
 
   // teclado sobre o nó escolhido: setas movem, Delete apaga
   nodeKeys.current = (e) => {
-    if (!nodeShape || !picked || e.ctrlKey || e.metaKey) return;
-    if (e.key === "Delete" || e.key === "Backspace") { setPoints(deleteNode(nodeShape.polylines, picked)); return; }
+    if (!nodeShape || (!picked && !part) || e.ctrlKey || e.metaKey) return;
+    if (part && (e.key === "Delete" || e.key === "Backspace")) { dropPart(false); return; }
+    if (picked && (e.key === "Delete" || e.key === "Backspace")) { setPoints(deleteNode(nodeShape.polylines, picked)); return; }
     const k = e.shiftKey ? 10 : e.altKey ? 0.1 : 1;
     const step = ({ ArrowLeft: [-k, 0], ArrowRight: [k, 0], ArrowUp: [0, -k], ArrowDown: [0, k] } as Record<string, [number, number]>)[e.key];
     if (!step) return;
+    if (part) {
+      const next = movePart(nodeShape, part, { x: step[0], y: step[1] });
+      setPoints(next.base);
+      if (next.edges.size) setPart(next);
+      return;
+    }
+    if (!picked) return;
     const p = toWorld(nodeShape, nodeShape.polylines[picked[0]].points[picked[1]]);
     setPoints(moveNode(nodeShape.polylines, picked, toLocal(nodeShape, { x: p.x + step[0], y: p.y + step[1] })), picked);
   };
@@ -574,22 +1002,24 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerLeave={() => onCursor(null)}
+        onClick={onClick}
+        onPointerLeave={() => { onCursor(null); setHover(null); setHoverPart(""); setCutHover(null); setCornerHover(null); setEndHover(null); setBridgeAt(null); setRuleAt(null); }}
         onWheel={onWheel}
         onDoubleClick={(e) => {
-          if (drawing || showPreview) return;
+          if (drawing || clicking || showPreview) return;
           const r = canvasRef.current!.getBoundingClientRect();
           const mm = toMm(e.clientX - r.left, e.clientY - r.top);
           if (editing) {
             // duplo clique na linha põe um nó ali (em cima de um nó que já existe, não)
-            if (!nodeShape || nodeNear(nodeShape, mm, NODE_HIT / view.zoom)) return;
-            const edge = edgeNear(nodeShape, mm, NODE_HIT / view.zoom);
+            if (!nodeShape || nodeUnder(mm)) return;
+            const edge = edgeNear(nodeShape, mm, LINE_HIT / view.zoom);
             if (edge) setPoints(insertNode(nodeShape.polylines, edge.at, toLocal(nodeShape, edge.p)), [edge.at[0], edge.at[1] + 1]);
             return;
           }
           const id = hit(mm);
           const s = doc.shapes.find((x) => x.id === id);
           if (s?.text || s?.image) onEdit?.(s.id);
+          else if (s && !s.measure) { opening.current = s.id; onNodesOpen?.(); }
         }}
         onContextMenu={(e) => e.preventDefault()}
       />
@@ -601,21 +1031,45 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
       )}
       <div className="sr-only" aria-live="polite">{announce}</div>
       {editing && (
-        <div className="ws-nodes" role="group" aria-label="Editar nós">
-          {!nodeShape ? <span>Clique numa forma para ver os nós dela.</span> : (
+        <div className="ws-nodes" role="group" aria-label="Editar linhas">
+          {!nodeShape ? <span>Clique numa linha para editar.</span> : (
             <>
               <span role="status">
-                {picked ? `Nó ${picked[1] + 1} de ${nodeShape.polylines[picked[0]].points.length}.` : "Arraste um nó. Duplo clique na linha põe um nó novo."}
+                {part ? "Pedaço escolhido: arraste para mover, ou puxe uma bolinha para curvar. Shift e clique soma outro."
+                  : picked ? `Nó ${picked[1] + 1} de ${nodeShape.polylines[picked[0]].points.length}.`
+                  : "Clique numa linha para pegar o trecho, ou faça uma caixa em volta para pegar só um pedaço. Duplo clique põe um nó."}
                 {nodeShape.text && " Ao mexer, este texto vira desenho e não dá mais para reescrever."}
               </span>
-              <button className="btn secondary sm" disabled={!picked || !deleteNode(nodeShape.polylines, picked)} onClick={() => setPoints(deleteNode(nodeShape.polylines, picked!))}>Apagar nó</button>
-              <button className="btn secondary sm" disabled={!picked || !cutAt(nodeShape.polylines, picked)} title="Abre o caminho neste ponto" onClick={() => setPoints(cutAt(nodeShape.polylines, picked!))}>Cortar no nó</button>
-              <button className="btn secondary sm" disabled={!picked || !closePath(nodeShape.polylines, picked[0])} title="Liga as duas pontas do caminho deste nó" onClick={() => setPoints(closePath(nodeShape.polylines, picked![0]))}>Fechar caminho</button>
+              {part && (
+                <>
+                  <button className="btn secondary sm" title="Tira só este pedaço da linha (Delete)" onClick={() => dropPart(false)}>Apagar pedaço</button>
+                  <button className="btn secondary sm" title="Vira uma peça à parte, para mover ou trocar de camada" onClick={() => dropPart(true)}>Separar</button>
+                  <button className="btn secondary sm" title="Troca o pedaço por uma linha reta entre as pontas" disabled={!straighten(part)} onClick={() => setPoints(straighten(part))}>Deixar reto</button>
+                </>
+              )}
+              {picked && (
+                <>
+                  <button className="btn secondary sm" disabled={!deleteNode(nodeShape.polylines, picked)} onClick={() => setPoints(deleteNode(nodeShape.polylines, picked))}>Apagar nó</button>
+                  <button className="btn secondary sm" disabled={!cutAt(nodeShape.polylines, picked)} title="Abre o caminho neste ponto" onClick={() => setPoints(cutAt(nodeShape.polylines, picked))}>Cortar no nó</button>
+                  <button className="btn secondary sm" disabled={!closePath(nodeShape.polylines, picked[0])} title="Liga as duas pontas do caminho deste nó" onClick={() => setPoints(closePath(nodeShape.polylines, picked[0]))}>Fechar caminho</button>
+                </>
+              )}
             </>
           )}
           <button className="btn primary sm" onClick={onNodesDone}>Pronto</button>
         </div>
       )}
+      {trimming && (
+        <div className="ws-nodes" role="group" aria-label="Tesoura">
+          <span>Clique no pedaço que quer tirar. Ele some até onde cruza com outra linha, e as pontas se juntam numa peça só.</span>
+          <button className="btn primary sm" onClick={onNodesDone}>Pronto</button>
+        </div>
+      )}
+      {cornering && <CornerBar value={cornerSet} count={chosen.length} msg={cornerMsg} onChange={setCornerSet} onAll={() => makeCorners(chosen)} onDone={() => onNodesDone?.()} />}
+      {joining && <JoinBar how={how} picked={!!endA} ends={ends.length} onHow={setHow} onDone={() => onNodesDone?.()} />}
+      {bridging && <BridgeBar width={bridgeW} msg={bridgeMsg} onWidth={(w) => { localStorage.setItem(BRIDGE_KEY, String(w)); setBridgeW(w); }} onDone={() => onNodesDone?.()} />}
+      {measuring && <MeasureBar text={rule?.b ? ruleText(rule.a, rule.b) : null} ready={!!rule?.b} onDone={() => onNodesDone?.()}
+        onKeep={() => { if (rule?.b) { dispatch({ type: "add_measure", a: rule.a, b: rule.b }); onNodesDone?.(); } }} />}
       <div className="ws-tools" role="group" aria-label="Ver a grade">
         <button className="btn ghost" aria-pressed={snapOn} onClick={toggleSnap} title="Ao arrastar, esticar ou desenhar, a peça gruda nas bordas e no centro das outras e da área. Segure Ctrl para soltar."><Icon name="magnet" size={20} />Encaixe</button>
         <button className="btn ghost" aria-pressed={gridOn} onClick={toggleGrid} title={`Grudar nas linhas da grade (${gridStep} mm)`}><Icon name="grid" size={20} />Grade</button>
@@ -626,11 +1080,20 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
 }
 
 const fmt = (v: number) => (Math.round(v * 10) / 10).toLocaleString(locale());
+const fmt2 = (v: number) => (Math.round(v * 100) / 100).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+/** Distância, lados e ângulo (0° para a direita, subindo no sentido anti-horário). */
+function ruleText(a: Pt, b: Pt) {
+  const dx = b.x - a.x, dy = b.y - a.y, deg = ((Math.atan2(-dy, dx) * 180) / Math.PI + 360) % 360;
+  return `${fmt2(Math.hypot(dx, dy))} mm. Na horizontal ${fmt2(Math.abs(dx))}, na vertical ${fmt2(Math.abs(dy))}, ângulo ${fmt(deg)}°.`;
+}
+const BRIDGE_KEY = "laser.ponte";
 const SNAP_KEY = "laser.encaixe", GRID_KEY = "laser.encaixeGrade";
 const SNAP_PX = 6; // distância na tela em que a peça gruda
 const DRAG_MIN = 3; // px que o ponteiro anda até o clique virar arrasto
 const BOX_PAD = 4; // px entre a arte e a caixa de seleção
 const HANDLE_HIT = 6; // px de tolerância para pegar uma alça
+const CORNER_HIT = 14; // px de tolerância para pegar um canto
+const MAX_DOTS = 400; // mais cantos que isso à vista viram poluição
 const HANDLES: [number, number][] = [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [1, 0.5], [0, 1], [0.5, 1], [1, 1]];
 const MIN_SIZE_MM = 0.1;
 const ROT_OFFSET = 22; // px da alça de girar acima da caixa
@@ -655,7 +1118,34 @@ type NodeDrag = {
   targets: Box[];
   started: boolean;
 };
-const NODE_HIT = 7; // px de tolerância para pegar um nó ou uma linha
+type PartDrag = { kind: "part"; id: string; /** antes de arrastar */ part: Part; start: Pt; box: Box | null; targets: Box[]; started: boolean };
+type BendDrag = { kind: "bend"; id: string; /** antes de puxar */ part: Part; handle: Bend; start: Pt; now: Pt; started: boolean };
+type BoxDrag = { kind: "box"; start: Pt; add: boolean };
+const NODE_HIT = 7; // px de tolerância para pegar um nó
+const LINE_HIT = 8; // px de tolerância para pegar uma linha
+
+const boxOf = (a: Pt, b: Pt): Box => ({ minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) });
+
+// as formas não mudam por dentro: a caixa de cada uma se calcula uma vez só
+const boxes = new WeakMap<Shape, Box>();
+function boundsOf(s: Shape): Box {
+  let b = boxes.get(s);
+  if (!b) boxes.set(s, (b = shapeBounds(s)));
+  return b;
+}
+
+/** O ponto está na parte pintada? Par-ímpar, como no núcleo. */
+function inside(lines: Polyline[], p: Pt) {
+  let odd = false;
+  for (const { points, closed } of lines) {
+    if (!closed) continue;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const a = points[i], b = points[j];
+      if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) odd = !odd;
+    }
+  }
+  return odd;
+}
 
 /** Os nós vizinhos também puxam, para deixar um lado reto na horizontal ou na vertical. */
 function pointTargets(s: Shape, [k, i]: NodeAt): Box[] {
@@ -747,11 +1237,4 @@ function handleCursor(h: [number, number] | null) {
 export function isTyping(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null;
   return !!t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable);
-}
-
-function distToSeg(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) {
-  const dx = b.x - a.x, dy = b.y - a.y;
-  const L = dx * dx + dy * dy;
-  const t = L ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L)) : 0;
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }

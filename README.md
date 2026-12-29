@@ -12,6 +12,8 @@ A free desktop app to draw, engrave and cut with GRBL diode lasers. Windows, wor
 - Layers with line, dashed, fill and image modes, each with its own speed, power and passes.
 - Photos with several dithering methods, image tracing, QR codes and barcodes.
 - Names and numbers from a list, copies in a grid or circle, nesting, warping, combining shapes.
+- Edit lines: move and curve segments, trim, join loose ends, round or cut corners, measure.
+- Finger-joint boxes, inlays, textures and living hinges (checked by calculation, not yet cut in wood).
 - Kerf compensation, tabs, perforation, air assist and rotary.
 - Material test grids and a material library.
 - Framing, saved origin, job preview, time estimate, pause and stop, and resuming near where a job stopped.

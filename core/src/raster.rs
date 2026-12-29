@@ -347,7 +347,7 @@ mod tests {
     fn image(w: u32, h: u32, f: impl Fn(u32, u32) -> u8) -> Shape {
         let px: Vec<u8> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| f(x, y)).collect();
         let img = ImageData::new(w, h, w as f64, h as f64, &px);
-        Shape { id: "i".into(), layer: 0, transform: IDENTITY, polylines: vec![img.outline()], hidden: false, image: Some(img), text: None, group: None }
+        Shape { id: "i".into(), layer: 0, transform: IDENTITY, polylines: vec![img.outline()], hidden: false, image: Some(img), text: None, group: None, bridges: Vec::new(), measure: false }
     }
 
     fn on_fraction(r: &Raster) -> f64 {
