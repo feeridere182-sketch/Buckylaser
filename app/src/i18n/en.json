@@ -1356,5 +1356,19 @@
  "A medida fica escrita na tela e nunca é gravada": "The measurement stays on screen and is never engraved",
  "Pontes só valem em camada de Linha, e esta é de outro modo.": "Bridges only work on a Line layer, and this one uses another mode.",
  "{0} mm. Na horizontal {1}, na vertical {2}, ângulo {3}°.": "{0} mm. Horizontally {1}, vertically {2}, angle {3}°.",
- "um objeto tem pontes inválidas": "an object has invalid bridges"
+ "um objeto tem pontes inválidas": "an object has invalid bridges",
+ "Máx.": "Max.",
+ "Simulação do trabalho": "Job simulation",
+ "Pausar simulação": "Pause simulation",
+ "Ver de novo": "Watch again",
+ "Ver simulação": "Watch simulation",
+ "Ponto da simulação": "Simulation position",
+ "{0} de {1}": "{0} of {1}",
+ "Rapidez da simulação": "Simulation speed",
+ "Já gravou": "Done",
+ "Falta": "To do",
+ "Movimentos sem gravar": "Travel moves",
+ "Começar no meio…": "Start partway…",
+ "Gravar só de um ponto em diante, para continuar um trabalho que parou": "Engrave only from a given point on, to continue a job that stopped",
+ "Rapidez": "Speed"
 }

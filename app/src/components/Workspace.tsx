@@ -2,12 +2,15 @@
 // seleção, arrasto, zoom e pan. Cores vêm dos tokens (CSS custom properties).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Bounds, Device, PlanSummary, Polyline, Pt, RasterPreview, Shape } from "../types";
+import type { Bounds, Device, PlanSummary, Polyline, Pt, Shape } from "../types";
 import type { Action, Doc } from "../project";
 import { layerModes, selectionAngle, selectionBounds, shapeBounds, withGroups } from "../project";
 import type { Drawn, Tool } from "../draw";
 import { drawShape, isDrawTool } from "../draw";
-import { bitmapOf, fromB64 } from "../image";
+import { bitmapOf } from "../image";
+import { rasterCanvas } from "../raster";
+import { STRIDE } from "../sim";
+import { Simulation, type Live } from "./Simulation";
 import type { Box, Guide } from "../snap";
 import { useKeys } from "../shortcuts";
 import { Icon } from "./Icon";
@@ -33,6 +36,7 @@ type Props = {
   /** Origem do usuário, em coordenadas do projeto. */
   origin?: Pt | null;
   showPreview: boolean;
+  sim: SimInfo;
   head: { x: number; y: number } | null;
   /** Ferramenta ativa; fora de "select", arrastar desenha uma forma nova. */
   tool?: Tool;
@@ -55,26 +59,10 @@ type Props = {
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const layerColor = (i: number) => css(`--layer-${String(i).padStart(2, "0")}`);
 
-// O preview de uma imagem: pontos na cor do corte, com a força do nível.
-let rasterCache: { key: string; color: string; canvas: HTMLCanvasElement } | null = null;
-function rasterCanvas(r: RasterPreview, color: string) {
-  if (rasterCache?.key === r.levels && rasterCache.color === color) return rasterCache.canvas;
-  const c = document.createElement("canvas");
-  c.width = r.cols;
-  c.height = r.rows;
-  const g = c.getContext("2d")!;
-  const out = g.createImageData(r.cols, r.rows);
-  const probe = document.createElement("canvas").getContext("2d")!;
-  probe.fillStyle = color;
-  probe.fillRect(0, 0, 1, 1);
-  const [cr, cg, cb] = probe.getImageData(0, 0, 1, 1).data;
-  fromB64(r.levels).forEach((v, i) => { out.data[i * 4] = cr; out.data[i * 4 + 1] = cg; out.data[i * 4 + 2] = cb; out.data[i * 4 + 3] = v; });
-  g.putImageData(out, 0, 0);
-  rasterCache = { key: r.levels, color, canvas: c };
-  return c;
-}
+/** O que a simulação precisa saber do trabalho. */
+export type SimInfo = { live: Live | null; finished: string | null; busy: boolean; startBar: boolean; onStartBar: () => void };
 
-export function Workspace({ doc, selection, device, preview, showPreview, head, jobBox, origin, tool = "select", sides = 6, onDrawn, onNodesDone, onNodesOpen, onTextAt, onEdit, dispatch, onCursor }: Props) {
+export function Workspace({ doc, selection, device, preview, showPreview, sim, head, jobBox, origin, tool = "select", sides = 6, onDrawn, onNodesDone, onNodesOpen, onTextAt, onEdit, dispatch, onCursor }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ zoom: 2, panX: 40, panY: 40 });
@@ -193,6 +181,28 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
   useEffect(fit, [device.id, device.width_mm, device.height_mm]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!measured.current && size.measured) { measured.current = true; fit(); } }, [size, fit]);
 
+  // simulação: chega perto da arte ao abrir e volta à vista de antes ao fechar
+  const simulating = showPreview && !!preview && preview.segments.length > 0;
+  const rasters = useMemo(() => (preview?.rasters ?? []).filter((r) => doc.layers.find((l) => l.index === r.layer)?.show !== false), [preview, doc.layers]);
+  const [light, setLight] = useState(() => matchMedia(LIGHT).matches);
+  useEffect(() => { const m = matchMedia(LIGHT), f = () => setLight(m.matches); m.addEventListener("change", f); return () => m.removeEventListener("change", f); }, []);
+  const [travel, setTravel] = useState(() => localStorage.getItem(TRAVEL_KEY) === "1");
+  const before = useRef<View | null>(null);
+  useEffect(() => {
+    if (!showPreview) {
+      if (before.current) setView(before.current);
+      before.current = null;
+      return;
+    }
+    const b = preview?.bounds;
+    if (before.current || !b || !size.measured) return;
+    before.current = view;
+    const left = 96, right = 32, top = 72, bottom = 136; // botões à esquerda, barras em cima e embaixo
+    const w = Math.max(b.max.x - b.min.x, 1), h = Math.max(b.max.y - b.min.y, 1);
+    const zoom = Math.min(12, Math.max(80, size.w - left - right) / w, Math.max(80, size.h - top - bottom) / h);
+    setView({ zoom, panX: left + (size.w - left - right - w * zoom) / 2 - b.min.x * zoom, panY: top + (size.h - top - bottom - h * zoom) / 2 - b.min.y * zoom });
+  }, [showPreview, preview, size]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const toMm = (cx: number, cy: number) => ({ x: (cx - view.panX) / view.zoom, y: (cy - view.panY) / view.zoom });
 
   // ---------- desenho ----------
@@ -270,7 +280,7 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
     g.lineWidth = 1.5;
     g.lineJoin = "round";
     const dims: [Pt, Pt][] = [];
-    for (const s of doc.shapes) {
+    for (const s of simulating ? [] : doc.shapes) {
       const l = layerOf.get(s.layer);
       if (s.measure) { dims.push([toWorld(s, s.polylines[0].points[0]), toWorld(s, s.polylines[0].points[1])]); continue; }
       if (s.hidden || (l && !l.show)) continue;
@@ -313,22 +323,20 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
     g.globalAlpha = 1;
     if (!showPreview) for (const [p, q] of dims) drawRule(p, q, css("--color-text"));
 
-    // preview: cortes e deslocamentos
-    if (showPreview && preview) {
-      // imagens: o que vai ser gravado, ponto a ponto
+    // simulação: por baixo, tudo o que falta gravar; o rastro vai por cima, noutra tela (Simulation)
+    if (simulating) {
       g.imageSmoothingEnabled = false;
-      for (const r of preview.rasters ?? []) {
-        if (layerOf.get(r.layer)?.show === false) continue;
-        g.drawImage(rasterCanvas(r, css("--color-preview-cut")), X(r.x), Y(r.y), r.cols * r.cell_mm * zoom, r.rows * r.cell_mm * zoom);
-      }
+      g.globalAlpha = 0.25;
+      for (const r of rasters) g.drawImage(rasterCanvas(r, css("--color-preview-done")), X(r.x), Y(r.y), r.cols * r.cell_mm * zoom, r.rows * r.cell_mm * zoom);
+      g.globalAlpha = 1;
       g.imageSmoothingEnabled = true;
-      const segs = preview.segments;
-      for (const kind of [1, 0]) {
-        g.strokeStyle = kind === 0 ? css("--color-preview-cut") : css("--color-preview-rapid");
+      const segs = preview!.segments;
+      for (const kind of travel ? [1, 0] : [0]) {
+        g.strokeStyle = kind === 0 ? css("--color-preview-todo") : css("--color-preview-rapid");
         g.setLineDash(kind === 1 ? [4, 4] : []);
-        g.lineWidth = kind === 0 ? 1.5 : 1;
+        g.lineWidth = 1;
         g.beginPath();
-        for (let i = 0; i < segs.length; i += 5) {
+        for (let i = 0; i < segs.length; i += STRIDE) {
           if (segs[i + 4] !== kind) continue;
           g.moveTo(X(segs[i]), Y(segs[i + 1]));
           g.lineTo(X(segs[i + 2]), Y(segs[i + 3]));
@@ -518,7 +526,8 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
     }
 
     // onde o trabalho vai cair (Start From)
-    if (jobBox) {
+    const apart = !simulating || (sim.busy && !sim.live); // na simulação, a cabeça anda em cima da arte
+    if (jobBox && apart) {
       g.strokeStyle = css("--color-head");
       g.lineWidth = 1.5;
       g.setLineDash([6, 4]);
@@ -537,13 +546,13 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
     }
 
     // cabeça do laser
-    if (head) {
+    if (head && apart) {
       g.fillStyle = css("--color-head");
       g.beginPath();
       g.arc(X(head.x), Y(head.y), 5, 0, Math.PI * 2);
       g.fill();
     }
-  }, [doc, selection, device, view, size, preview, showPreview, head, jobBox, origin, draft, guides, editing, nodeShape, shown, part, bends, hover, hoverPart, boxSel, picked?.[0], picked?.[1], cutHover, cornering, corners, cornerHover, cornerSet, joining, ends, endA, endHover, how, lines, bridgeAt, bridgeW, measuring, rule, ruleAt]);
+  }, [doc, selection, device, view, size, preview, showPreview, simulating, rasters, travel, light, sim.busy, !sim.live, head, jobBox, origin, draft, guides, editing, nodeShape, shown, part, bends, hover, hoverPart, boxSel, picked?.[0], picked?.[1], cutHover, cornering, corners, cornerHover, cornerSet, joining, ends, endA, endHover, how, lines, bridgeAt, bridgeW, measuring, rule, ruleAt]);
 
   // ---------- interação ----------
   const hit = (mm: Pt) => {
@@ -1023,6 +1032,8 @@ export function Workspace({ doc, selection, device, preview, showPreview, head, 
         }}
         onContextMenu={(e) => e.preventDefault()}
       />
+      {simulating && <Simulation view={view} size={size} segments={preview!.segments} rasters={rasters} live={sim.live} finished={sim.finished} busy={sim.busy}
+        travel={travel} onTravel={(v) => { localStorage.setItem(TRAVEL_KEY, v ? "1" : "0"); setTravel(v); }} startBar={sim.startBar} onStartBar={sim.onStartBar} theme={light} />}
       {doc.shapes.length === 0 && (
         <div className="workspace-empty">
           <p>Nada na área ainda.</p>
@@ -1086,6 +1097,8 @@ function ruleText(a: Pt, b: Pt) {
   const dx = b.x - a.x, dy = b.y - a.y, deg = ((Math.atan2(-dy, dx) * 180) / Math.PI + 360) % 360;
   return `${fmt2(Math.hypot(dx, dy))} mm. Na horizontal ${fmt2(Math.abs(dx))}, na vertical ${fmt2(Math.abs(dy))}, ângulo ${fmt(deg)}°.`;
 }
+const LIGHT = "(prefers-color-scheme: light)";
+const TRAVEL_KEY = "laser.simulacaoSemGravar";
 const BRIDGE_KEY = "laser.ponte";
 const SNAP_KEY = "laser.encaixe", GRID_KEY = "laser.encaixeGrade";
 const SNAP_PX = 6; // distância na tela em que a peça gruda

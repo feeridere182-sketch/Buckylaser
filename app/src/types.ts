@@ -155,7 +155,7 @@ export type PlanSummary = {
   est_seconds: number;
   blocks: number;
   gcode_lines: number;
-  /** [x1, y1, x2, y2, tipo] repetido; tipo 0 = corte, 1 = deslocamento */
+  /** O trabalho no tempo, 7 números por trecho: ver `sim.ts`. */
   segments: number[];
   /** O que cada imagem vai gravar: níveis 0 (apagado) a 255 por célula, em base64. */
   rasters: RasterPreview[];

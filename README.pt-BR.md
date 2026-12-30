@@ -16,7 +16,7 @@ Um app gratuito de computador para desenhar, gravar e cortar com lasers de diodo
 - Caixas de encaixe, peças embutidas, texturas e madeira que dobra (conferidas na conta, ainda não cortadas em madeira).
 - Compensação do corte, pontes, picote, assistência de ar e rotativo.
 - Grades de teste e biblioteca de materiais.
-- Enquadrar, origem salva, preview, tempo estimado, pausar e parar, e continuar perto de onde o trabalho parou.
+- Enquadrar, origem salva, simulação do trabalho no tempo, com barra para pausar e arrastar, tempo estimado, pausar e parar, e continuar perto de onde o trabalho parou.
 - Um simulador para experimentar tudo sem laser.
 
 ## Segurança

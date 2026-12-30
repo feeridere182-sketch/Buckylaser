@@ -37,9 +37,16 @@ struct Seg {
 
 /// Segundos para percorrer os trechos em sequência, saindo e chegando parado.
 pub fn path_seconds(moves: &[Move], lim: &Limits) -> f64 {
-    let segs: Vec<Seg> = moves
+    path_times(moves, lim).iter().sum()
+}
+
+/// Segundos de cada trecho, na mesma ordem (0 para trecho sem comprimento).
+pub fn path_times(moves: &[Move], lim: &Limits) -> Vec<f64> {
+    let mut out = vec![0.0; moves.len()];
+    let (at, segs): (Vec<usize>, Vec<Seg>) = moves
         .iter()
-        .filter_map(|m| {
+        .enumerate()
+        .filter_map(|(k, m)| {
             let (dx, dy) = (m.to.x - m.from.x, m.to.y - m.from.y);
             let len = dx.hypot(dy);
             if !(len > 1e-9) {
@@ -50,12 +57,12 @@ pub fn path_seconds(moves: &[Move], lim: &Limits) -> f64 {
             let worst = ux.abs().max(uy.abs());
             let axis_rate = lim.max_rate_mm_s / worst;
             let v = m.feed_mm_s.map_or(axis_rate, |f| f.min(axis_rate));
-            Some(Seg { len, ux, uy, v2_max: v * v, accel: lim.accel_mm_s2 / worst })
+            Some((k, Seg { len, ux, uy, v2_max: v * v, accel: lim.accel_mm_s2 / worst }))
         })
-        .collect();
+        .unzip();
     let n = segs.len();
     if n == 0 {
-        return 0.0;
+        return out;
     }
     // velocidade² permitida em cada nó (n + 1 nós; o primeiro e o último parados)
     let mut v2 = vec![0.0; n + 1];
@@ -69,7 +76,10 @@ pub fn path_seconds(moves: &[Move], lim: &Limits) -> f64 {
     for i in 0..n {
         v2[i + 1] = v2[i + 1].min(v2[i] + 2.0 * segs[i].accel * segs[i].len);
     }
-    segs.iter().enumerate().map(|(i, s)| trapezoid(s.len, v2[i], v2[i + 1], s.v2_max, s.accel)).sum()
+    for (i, s) in segs.iter().enumerate() {
+        out[at[i]] = trapezoid(s.len, v2[i], v2[i + 1], s.v2_max, s.accel);
+    }
+    out
 }
 
 /// Velocidade² máxima na junção de dois trechos (fórmula do desvio de junção do GRBL).

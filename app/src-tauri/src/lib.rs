@@ -36,8 +36,8 @@ type CmdResult<T> = Result<T, String>;
 
 fn open_transport(port: &str, baud: u32) -> CmdResult<Box<dyn Transport>> {
     if port == SIM_PORT {
-        // Simulador lento o bastante para dar tempo de ver o progresso e pausar.
-        Ok(Box::new(SimTransport::start(SimConfig { line_time: Duration::from_millis(4), ..Default::default() })))
+        // Anda no tempo de uma máquina de verdade: dá para ver a cabeça, pausar e parar.
+        Ok(Box::new(SimTransport::start(SimConfig { real_time: true, ..Default::default() })))
     } else {
         Ok(Box::new(SerialTransport::open(port, baud).map_err(|e| e.to_string())?))
     }
@@ -274,42 +274,13 @@ struct PlanSummary {
     est_seconds: f64,
     blocks: usize,
     gcode_lines: usize,
-    /// Segmentos do preview: [x1, y1, x2, y2, tipo] com tipo 0 = corte, 1 = deslocamento.
+    /// O trabalho no tempo, 7 números por trecho: ver `laser_core::plan::timeline`.
     segments: Vec<f32>,
     /// O que cada imagem vai gravar (níveis por célula), para o preview.
     rasters: Vec<RasterPreview>,
 }
 
 fn summarize(p: &Plan, dev: &Device) -> PlanSummary {
-    let mut seg = Vec::new();
-    let mut at = laser_core::gcode::machine_origin_in_project(dev);
-    for b in &p.blocks {
-        let pts = &b.path.points;
-        if let Some(s) = pts.first() {
-            seg.extend_from_slice(&[at.x as f32, at.y as f32, s.x as f32, s.y as f32, 1.0]);
-        }
-        if b.raster {
-            // imagem: o preview desenha os pontos a partir de `rasters`
-            at = b.path.end().unwrap_or(at);
-            continue;
-        }
-        if b.fill {
-            // só as linhas acesas: os saltos curtos entre elas encheriam o preview sem dizer nada
-            for c in pts.chunks_exact(2) {
-                seg.extend_from_slice(&[c[0].x as f32, c[0].y as f32, c[1].x as f32, c[1].y as f32, 0.0]);
-            }
-            at = b.path.end().unwrap_or(at);
-            continue;
-        }
-        for w in pts.windows(2) {
-            seg.extend_from_slice(&[w[0].x as f32, w[0].y as f32, w[1].x as f32, w[1].y as f32, 0.0]);
-        }
-        if b.path.closed && pts.len() > 2 {
-            let (l, f) = (pts[pts.len() - 1], pts[0]);
-            seg.extend_from_slice(&[l.x as f32, l.y as f32, f.x as f32, f.y as f32, 0.0]);
-        }
-        at = b.path.end().unwrap_or(at);
-    }
     PlanSummary {
         warnings: p.warnings.clone(),
         bounds: p.bounds,
@@ -318,7 +289,7 @@ fn summarize(p: &Plan, dev: &Device) -> PlanSummary {
         est_seconds: p.est_seconds,
         blocks: p.blocks.len(),
         gcode_lines: line_count(p, dev),
-        segments: seg,
+        segments: laser_core::plan::timeline(&p.blocks, dev),
         rasters: p.rasters.clone(),
     }
 }
@@ -353,7 +324,7 @@ fn job_plan(state: State<AppState>, project: ProjectSnapshot, device_id: String,
     #[cfg(debug_assertions)]
     {
         let pts: usize = project.shapes.iter().flat_map(|s| &s.polylines).map(|l| l.points.len()).sum();
-        let segs = r.as_ref().map(|p| p.segments.len() / 5).unwrap_or(0);
+        let segs = r.as_ref().map(|p| p.segments.len() / laser_core::plan::TIMELINE_STRIDE).unwrap_or(0);
         eprintln!("[medida] job_plan: {} formas, {} pontos, {} segmentos, {:?}", project.shapes.len(), pts, segs, t0.elapsed());
     }
     r

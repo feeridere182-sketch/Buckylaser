@@ -545,3 +545,29 @@ fn rotary_scales_the_job_around_the_head_and_survives_the_database() {
     place(&mut big, &dev, &from_head).unwrap();
     assert!(big.warnings.iter().any(|w| w.contains("por cima do começo") && !w.contains(laser_core::gcode::OUT_OF_AREA)));
 }
+
+#[test]
+fn real_time_simulator_takes_as_long_as_the_machine_and_pauses_in_the_middle() {
+    let sim = SimTransport::start(SimConfig { real_time: true, ..Default::default() });
+    let (m, rx) = ready(sim);
+    let at = |evs: &[MachineEvent]| evs.iter().rev().find_map(|e| match e {
+        MachineEvent::Status { status } => status.mpos.map(|p| p[0]),
+        _ => None,
+    });
+    // 60 mm a 40 mm/s: um segundo e meio
+    let t0 = std::time::Instant::now();
+    m.start_job("lento".into(), vec!["G21".into(), "G90".into(), "M4 S0".into(), "G1 X60 Y0 S100 F2400".into(), "M5 S0".into()]).unwrap();
+    let evs = collect(&rx, |e| matches!(e, MachineEvent::Status { status } if status.mpos.is_some_and(|p| p[0] > 10.0)), 5);
+    let x = at(&evs).unwrap();
+    assert!(x < 45.0, "pulou direto para {x}");
+    m.pause().unwrap();
+    collect(&rx, |e| matches!(e, MachineEvent::JobPaused { .. }), 5);
+    std::thread::sleep(Duration::from_millis(500));
+    let held: Vec<f64> = rx.try_iter().filter_map(|e| match e { MachineEvent::Status { status } => status.mpos.map(|p| p[0]), _ => None }).collect();
+    assert!(held.last().is_some_and(|h| *h < 60.0) && held[held.len() - 1] == held[held.len() - 2], "andou em pausa: {held:?}");
+    m.resume().unwrap();
+    let evs = collect(&rx, |e| matches!(e, MachineEvent::JobDone { .. }), 10);
+    assert!(matches!(evs.last(), Some(MachineEvent::JobDone { .. })));
+    assert!(t0.elapsed() > Duration::from_millis(1900), "{:?}", t0.elapsed());
+    m.disconnect();
+}

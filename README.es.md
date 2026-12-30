@@ -16,7 +16,7 @@ Una app gratuita de escritorio para dibujar, grabar y cortar con láseres de dio
 - Cajas encastradas, piezas incrustadas, texturas y madera flexible (comprobadas por cálculo, aún sin cortar en madera).
 - Compensación del corte, puentes, perforado, asistencia de aire y rotativo.
 - Cuadrículas de prueba y biblioteca de materiales.
-- Encuadre, origen guardado, vista previa, tiempo estimado, pausar y detener, y continuar cerca de donde se detuvo el trabajo.
+- Encuadre, origen guardado, simulación del trabajo en el tiempo, con barra para pausar y arrastrar, tiempo estimado, pausar y detener, y continuar cerca de donde se detuvo el trabajo.
 - Un simulador para probarlo todo sin láser.
 
 ## Seguridad

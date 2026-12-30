@@ -8,7 +8,9 @@ import type {
   Device, ImportResult, MachineEvent, MachineLink, MaterialPreset, MaterialsImported, OpenedFile, Placement, PlanSummary, PortInfo, ProbeResult, ProjectSnapshot, TextOutline, TextSpec,
 } from "./types";
 import { NEUTRAL, adjustLut, fromB64 } from "./image";
-import { fitsMachine, machineBox, placementOffset } from "./placement";
+import { fitsMachine, machineBox, placementOffset, toMachine } from "./placement";
+import { headAt, STRIDE, totalSeconds } from "./sim";
+import type { Pt } from "./types";
 import { SIM_PORT } from "./types";
 import { t } from "./i18n";
 
@@ -276,7 +278,7 @@ function mockBridge(): Bridge {
     if (!connected) return;
     if (job && !job.paused) {
       job.acked = Math.min(job.total, job.acked + linesPerTick);
-      pos = job.path ? job.path[Math.min(job.path.length - 1, job.acked - 1)] : [(pos[0] + 3) % 120, (pos[1] + 2) % 80];
+      pos = job.path ? job.path[Math.max(0, Math.min(job.path.length, Math.ceil(job.acked)) - 1)] : [(pos[0] + 3) % 120, (pos[1] + 2) % 80];
       emit({ kind: "job_progress", job_id: job.id, acked: job.acked, total: job.total });
       if (job.acked >= job.total) {
         emit({ kind: "job_done", job_id: job.id });
@@ -477,6 +479,8 @@ function mockBridge(): Bridge {
     async plan(p, deviceId, placement, startAt = 0) {
       const dev = devices.find((d) => d.id === deviceId)!;
       const segs: number[] = [];
+      const fast = Math.min(dev.max_speed_mm_s, dev.travel_speed_mm_s ?? Infinity);
+      const seg = (a: Pt, b: Pt, kind: number, speed: number) => { const t = totalSeconds(segs); segs.push(a.x, a.y, b.x, b.y, kind, t, t + Math.hypot(b.x - a.x, b.y - a.y) / speed); };
       const fromFront = dev.origin_corner.startsWith("front"), fromRight = dev.origin_corner.endsWith("right");
       let at = { x: fromRight ? dev.width_mm : 0, y: fromFront ? dev.height_mm : 0 };
       let cut = 0, rapid = 0, secs = 0;
@@ -490,7 +494,11 @@ function mockBridge(): Bridge {
             rasters.push({ layer: layer.index, x: r.x, y: r.y, cell_mm: r.step, cols: r.cols, rows: r.rows, levels: toB64(r.levels) });
             const on = r.levels.reduce((n, v) => n + (v > 0 ? 1 : 0), 0);
             if (!on) continue;
-            segs.push(at.x, at.y, r.x, r.y, 1);
+            seg(at, r, 1, fast);
+            for (let row = 0; row < r.rows * layer.cut.passes; row++) {
+              const y = r.y + ((row % r.rows) + 0.5) * r.step;
+              seg({ x: r.x, y }, { x: r.x + r.cols * r.step, y }, 2, layer.cut.speed_mm_s);
+            }
             rapid += Math.hypot(r.x - at.x, r.y - at.y);
             const len = on * r.step * layer.cut.passes;
             cut += len; secs += (r.cols * r.rows * r.step * layer.cut.passes) / layer.cut.speed_mm_s;
@@ -513,8 +521,8 @@ function mockBridge(): Bridge {
           for (let pass = 0; pass < layer.cut.passes; pass++) {
             segsF.forEach(([s0, s1], i) => {
               // como no app: só o deslocamento até o começo aparece; os saltos entre linhas, não
-              if (i === 0) { segs.push(at.x, at.y, s0.x, s0.y, 1); rapid += Math.hypot(s0.x - at.x, s0.y - at.y); }
-              segs.push(s0.x, s0.y, s1.x, s1.y, 0);
+              if (i === 0) { seg(at, s0, 1, fast); rapid += Math.hypot(s0.x - at.x, s0.y - at.y); }
+              seg(s0, s1, 0, layer.cut.speed_mm_s);
               const dd = Math.hypot(s1.x - s0.x, s1.y - s0.y);
               cut += dd; secs += dd / layer.cut.speed_mm_s;
               at = s1;
@@ -528,11 +536,11 @@ function mockBridge(): Bridge {
             const [a, b, c, d, e, f] = s.transform;
             const pts = pl.points.map((q) => ({ x: a * q.x + c * q.y + e, y: b * q.x + d * q.y + f }));
             for (let pass = 0; pass < layer.cut.passes; pass++) {
-              segs.push(at.x, at.y, pts[0].x, pts[0].y, 1);
+              seg(at, pts[0], 1, fast);
               rapid += Math.hypot(pts[0].x - at.x, pts[0].y - at.y);
               const ring = pl.closed ? [...pts, pts[0]] : pts;
               for (let i = 1; i < ring.length; i++) {
-                segs.push(ring[i - 1].x, ring[i - 1].y, ring[i].x, ring[i].y, 0);
+                seg(ring[i - 1], ring[i], 0, layer.cut.speed_mm_s);
                 const d = Math.hypot(ring[i].x - ring[i - 1].x, ring[i].y - ring[i - 1].y);
                 cut += d; secs += d / layer.cut.speed_mm_s;
               }
@@ -561,11 +569,11 @@ function mockBridge(): Bridge {
       secs += rapid / Math.min(dev.max_speed_mm_s, dev.travel_speed_mm_s ?? Infinity);
       if (startAt > 0) {
         // imitação: corta segmentos inteiros
-        let left = cut * startAt;
+        let left = cut * startAt, from = 0;
         const rest: number[] = [];
-        for (let i = 0; i < segs.length; i += 5) {
+        for (let i = 0; i < segs.length; i += STRIDE) {
           const len = segs[i + 4] === 0 ? Math.hypot(segs[i + 2] - segs[i], segs[i + 3] - segs[i + 1]) : 0;
-          if (left > 1e-9) left -= len; else rest.push(...segs.slice(i, i + 5));
+          if (left > 1e-9) { left -= len; from = segs[i + 6]; } else rest.push(...segs.slice(i, i + 5), segs[i + 5] - from, segs[i + 6] - from);
         }
         return { warnings, bounds, cut_mm: cut * (1 - startAt), rapid_mm: rapid, est_seconds: secs * (1 - startAt), blocks: 0, gcode_lines: Math.round(lines(p) * (1 - startAt)), segments: rest, rasters };
       }
@@ -604,12 +612,18 @@ function mockBridge(): Bridge {
       return { port: seed ? SIM_PORT : "COM3", device_id: active, ready: true, status: null, alarm: null, job: job && { id: job.id, total: job.total, acked: job.acked, paused: job.paused, elapsed_ms: 60000 } };
     },
     async fractionAt(p, _deviceId, startAt, line) { return startAt + (1 - startAt) * Math.min(1, line / Math.max(1, Math.round(lines(p) * (1 - startAt)))); },
-    async startJob(p, _deviceId, placement, startAt = 0) {
+    async startJob(p, deviceId, placement, startAt = 0) {
       if (!connected) throw "Nenhuma máquina conectada.";
       if (alarmed) throw "A máquina está em alarme. Desbloqueie antes de iniciar.";
       if (job) throw "Já há um trabalho rodando.";
       const id = crypto.randomUUID();
-      job = { id, total: Math.round(lines(p) * (1 - startAt)), acked: 0, paused: false };
+      const total = Math.round(lines(p) * (1 - startAt)), dev = devices.find((d) => d.id === deviceId)!;
+      const pl = await this.plan(p, deviceId, placement, startAt), off = placementOffset(pl.bounds, dev, placement ?? { start_from: "absolute", anchor: "bottom_left", reference: null });
+      const path = Array.from({ length: total }, (_, i): [number, number] => {
+        const q = toMachine(headAt(pl.segments, (totalSeconds(pl.segments) * (i + 1)) / total) ?? { x: 0, y: 0 }, dev);
+        return typeof off === "string" ? [q.x, q.y] : [q.x + off.x, q.y + off.y];
+      });
+      job = { id, total, acked: 0, paused: false, path };
       runLog.push(`job ${startAt.toFixed(4)} ${placement?.start_from ?? "absolute"} ${placement?.reference?.map((v) => +v.toFixed(3)).join(",") ?? ""}`.trim());
       emit({ kind: "job_started", job_id: id, total: job.total });
       return id;

@@ -1356,5 +1356,19 @@
  "A medida fica escrita na tela e nunca é gravada": "La medida queda escrita en pantalla y nunca se graba",
  "Pontes só valem em camada de Linha, e esta é de outro modo.": "Los puentes solo valen en una capa de Línea, y esta usa otro modo.",
  "{0} mm. Na horizontal {1}, na vertical {2}, ângulo {3}°.": "{0} mm. En horizontal {1}, en vertical {2}, ángulo {3}°.",
- "um objeto tem pontes inválidas": "un objeto tiene puentes no válidos"
+ "um objeto tem pontes inválidas": "un objeto tiene puentes no válidos",
+ "Máx.": "Máx.",
+ "Simulação do trabalho": "Simulación del trabajo",
+ "Pausar simulação": "Pausar simulación",
+ "Ver de novo": "Ver otra vez",
+ "Ver simulação": "Ver simulación",
+ "Ponto da simulação": "Punto de la simulación",
+ "{0} de {1}": "{0} de {1}",
+ "Rapidez da simulação": "Rapidez de la simulación",
+ "Já gravou": "Ya grabado",
+ "Falta": "Falta",
+ "Movimentos sem gravar": "Movimientos sin grabar",
+ "Começar no meio…": "Empezar a la mitad…",
+ "Gravar só de um ponto em diante, para continuar um trabalho que parou": "Grabar solo desde un punto en adelante, para continuar un trabajo que se detuvo",
+ "Rapidez": "Rapidez"
 }

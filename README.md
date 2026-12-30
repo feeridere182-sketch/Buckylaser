@@ -16,7 +16,7 @@ A free desktop app to draw, engrave and cut with GRBL diode lasers. Windows, wor
 - Finger-joint boxes, inlays, textures and living hinges (checked by calculation, not yet cut in wood).
 - Kerf compensation, tabs, perforation, air assist and rotary.
 - Material test grids and a material library.
-- Framing, saved origin, job preview, time estimate, pause and stop, and resuming near where a job stopped.
+- Framing, saved origin, timed job simulation with a playback bar, time estimate, pause and stop, and resuming near where a job stopped.
 - A built-in simulator to try everything without a laser.
 
 ## Safety

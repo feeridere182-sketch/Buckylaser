@@ -4,7 +4,7 @@
 use crate::geom::{Bounds, Polyline, Pt};
 use crate::fill::{hatch_together, to_scan, FillError, FillParams};
 use crate::model::{CutSetting, Device, DitherMode, LayerMode, PowerMode, ProjectSnapshot};
-use crate::motion::{path_seconds, Limits, Move, JUNCTION_DEVIATION_MM};
+use crate::motion::{path_seconds, path_times, Limits, Move, JUNCTION_DEVIATION_MM};
 use crate::raster::{rasterize, RasterError, RasterPreview};
 use serde::{Deserialize, Serialize};
 
@@ -377,18 +377,27 @@ fn bridges(project: &ProjectSnapshot, layer: u8) -> Vec<(Pt, f64)> {
         .collect()
 }
 
-/// (corte em mm, deslocamento em mm, tempo em segundos) de uma sequência de blocos.
-pub(crate) fn stats(blocks: &[CutBlock], device: &Device) -> (f64, f64, f64) {
-    let mut cut_mm = 0.0;
-    let mut rapid_mm = 0.0;
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    /// Até o começo de um bloco, apagado.
+    Enter,
+    /// Dentro de um preenchimento ou imagem, apagado.
+    Gap,
+    Cut,
+    /// Ponto de uma imagem.
+    Dot,
+}
+
+/// Tudo o que a cabeça anda, na ordem.
+fn walk(blocks: &[CutBlock], device: &Device) -> (Vec<Move>, Vec<Step>) {
     let mut at = crate::gcode::machine_origin_in_project(device);
-    let mut moves: Vec<Move> = Vec::new();
+    let (mut moves, mut steps): (Vec<Move>, Vec<Step>) = (Vec::new(), Vec::new());
     let travel = device.travel_limit_mm_s(); // None = G0, na máxima da máquina
     let area = (Pt::new(0.0, 0.0), Pt::new(device.width_mm, device.height_mm));
     for b in blocks {
         let Some(start) = b.entry(area) else { continue };
-        rapid_mm += at.dist(start);
         moves.push(Move { from: at, to: start, feed_mm_s: travel });
+        steps.push(Step::Enter);
         let pts = &b.path.points;
         let feed = Some(b.speed_mm_s);
         if b.fill {
@@ -400,10 +409,9 @@ pub(crate) fn stats(blocks: &[CutBlock], device: &Device) -> (f64, f64, f64) {
             for (pair, &(lin, lout)) in pts.chunks_exact(2).zip(&leads) {
                 let (a, z) = (pair[0], pair[1]);
                 for (to, f, cut) in [(lin, gap_feed, false), (a, feed, false), (z, feed, true), (lout, feed, false)] {
-                    let d = here.dist(to);
-                    if d > 0.0 {
-                        if cut { cut_mm += d } else { rapid_mm += d }
+                    if here.dist(to) > 0.0 {
                         moves.push(Move { from: here, to, feed_mm_s: f });
+                        steps.push(match (cut, b.raster) { (false, _) => Step::Gap, (true, false) => Step::Cut, (true, true) => Step::Dot });
                     }
                     here = to;
                 }
@@ -411,19 +419,63 @@ pub(crate) fn stats(blocks: &[CutBlock], device: &Device) -> (f64, f64, f64) {
             at = here;
             continue;
         }
-        cut_mm += b.path.length();
         moves.extend(pts.windows(2).map(|w| Move { from: w[0], to: w[1], feed_mm_s: feed }));
         if b.path.closed && pts.len() > 2 {
             moves.push(Move { from: pts[pts.len() - 1], to: pts[0], feed_mm_s: feed });
         }
+        steps.resize(moves.len(), Step::Cut);
         at = b.path.end().unwrap_or(at);
     }
-    let limits = Limits {
-        accel_mm_s2: device.accel_mm_s2,
-        max_rate_mm_s: device.max_speed_mm_s,
-        junction_deviation_mm: JUNCTION_DEVIATION_MM,
-    };
-    (cut_mm, rapid_mm, path_seconds(&moves, &limits))
+    (moves, steps)
+}
+
+fn limits(device: &Device) -> Limits {
+    Limits { accel_mm_s2: device.accel_mm_s2, max_rate_mm_s: device.max_speed_mm_s, junction_deviation_mm: JUNCTION_DEVIATION_MM }
+}
+
+/// (corte em mm, deslocamento em mm, tempo em segundos) de uma sequência de blocos.
+pub(crate) fn stats(blocks: &[CutBlock], device: &Device) -> (f64, f64, f64) {
+    let (moves, steps) = walk(blocks, device);
+    let (mut cut_mm, mut rapid_mm) = (0.0, 0.0);
+    for (m, s) in moves.iter().zip(&steps) {
+        *if matches!(s, Step::Cut | Step::Dot) { &mut cut_mm } else { &mut rapid_mm } += m.from.dist(m.to);
+    }
+    (cut_mm, rapid_mm, path_seconds(&moves, &limits(device)))
+}
+
+/// Números por trecho em `timeline`.
+pub const TIMELINE_STRIDE: usize = 7;
+
+/// O trabalho no tempo, para a tela mostrar a cabeça andando: `[x1, y1, x2, y2, tipo, começo, fim]`
+/// por trecho, tempos em segundos. Tipo 0 = corte, 1 = deslocamento até um bloco, 2 = linha inteira
+/// de uma imagem (os pontos vêm de `rasters`). Os saltos curtos dentro de um preenchimento não
+/// aparecem: são o vão entre o fim de um trecho e o começo do seguinte.
+pub fn timeline(blocks: &[CutBlock], device: &Device) -> Vec<f32> {
+    let (moves, steps) = walk(blocks, device);
+    let times = path_times(&moves, &limits(device));
+    let ms = |t: f64| ((t * 1000.0).round() / 1000.0) as f32;
+    let mut out: Vec<f32> = Vec::new();
+    let mut t = 0.0;
+    let mut row: Option<f64> = None; // y da linha de imagem aberta
+    for ((m, s), dt) in moves.iter().zip(&steps).zip(&times) {
+        let from = t;
+        t += dt;
+        let kind = match s {
+            Step::Gap => continue,
+            Step::Dot if row.is_some_and(|y| (y - m.to.y).abs() < 1e-9) => {
+                let n = out.len();
+                out[n - 5] = m.to.x as f32;
+                out[n - 1] = ms(t);
+                continue;
+            }
+            Step::Dot => 2.0,
+            Step::Cut => 0.0,
+            Step::Enter => 1.0,
+        };
+        row = (*s == Step::Dot).then_some(m.to.y);
+        out.extend_from_slice(&[m.from.x as f32, m.from.y as f32, m.to.x as f32, m.to.y as f32, kind, ms(from), ms(t)]);
+    }
+    out
 }
 
 /// Uma operação de uma camada: a principal ou uma das extras.
@@ -928,6 +980,30 @@ mod tests {
         let fast = Device { accel_mm_s2: crate::model::MAX_ACCEL_MM_S2, ..dev.clone() };
         let q = plan(&proj, &fast);
         assert!((q.est_seconds - naive).abs() < 0.05, "{}", q.est_seconds);
+    }
+
+    #[test]
+    fn timeline_follows_the_clock_and_groups_image_rows() {
+        let dev = Device::new_default("teste", 400.0, 400.0);
+        let p = plan(&project(vec![square(10.0, 10.0, 20.0), square(50.0, 10.0, 5.0)]), &dev);
+        let tl = timeline(&p.blocks, &dev);
+        let rows: Vec<&[f32]> = tl.chunks_exact(TIMELINE_STRIDE).collect();
+        assert_eq!(tl.len(), rows.len() * TIMELINE_STRIDE);
+        assert_eq!(rows.iter().filter(|r| r[4] == 1.0).count(), 2);
+        assert_eq!(rows.iter().filter(|r| r[4] == 0.0).count(), 8);
+        let cut: f32 = rows.iter().filter(|r| r[4] == 0.0).map(|r| (r[2] - r[0]).hypot(r[3] - r[1])).sum();
+        assert!((cut as f64 - p.cut_mm).abs() < 1e-3);
+        assert_eq!(rows[0][5], 0.0);
+        assert!(rows.iter().all(|r| r[6] >= r[5]) && rows.windows(2).all(|w| w[1][5] >= w[0][6]));
+        assert!((rows.last().unwrap()[6] as f64 - p.est_seconds).abs() < 0.01);
+
+        // foto listrada de 20 × 10 mm, a 1 mm: um trecho por linha gravada, não por ponto
+        let img = plan(&image_project(photo(20, 10, 1.0, |x, _| if x % 2 == 0 { 0 } else { 255 })), &dev);
+        let tl = timeline(&img.blocks, &dev);
+        let lines: Vec<&[f32]> = tl.chunks_exact(TIMELINE_STRIDE).filter(|r| r[4] == 2.0).collect();
+        assert_eq!(lines.len(), 10);
+        assert!(lines.iter().all(|r| r[1] == r[3] && (r[2] - r[0]).abs() > 18.0), "{:?}", lines[0]);
+        assert!((tl[tl.len() - 1] as f64 - img.est_seconds).abs() < 0.5);
     }
 
     #[test]

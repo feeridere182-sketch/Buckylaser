@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSS
 import type { Bridge } from "./bridge";
 import { getBridge } from "./bridge";
 import type { Bounds, Device, Placement, PlanSummary, Pt, Status } from "./types";
+import type { Live } from "./components/Simulation";
 import { placedBoundsInProject, placementOffset, toProject } from "./placement";
 import type { Doc } from "./project";
 import { engraves, emptyDoc, initialState, isDirty, openPage, reducer, selectionBounds } from "./project";
@@ -158,6 +159,9 @@ export default function App() {
   // então "a partir da cabeça" não pode ser medido de novo)
   const [startAt, setStartAtState] = useState(0);
   const [frozen, setFrozen] = useState<Placement | null>(null);
+  /** O plano do trabalho que está rodando: o rastro segue ele, mesmo que o desenho mude. */
+  const [jobPlan, setJobPlan] = useState<{ id: string; plan: PlanSummary; placement: Placement } | null>(null);
+  const [startBar, setStartBar] = useState(false);
   const lastJob = useRef<{ id: string; doc: Doc; startAt: number; placement: Placement } | null>(null);
   const [resume, setResume] = useState<{ at: number; placement: Placement } | null>(null);
   const setStartAt = (v: number) => { setStartAtState(v); if (v === 0) setFrozen(null); };
@@ -236,11 +240,12 @@ export default function App() {
     try {
       const id = await bridge.startJob(job.doc, device.id, job.placement, startAt);
       lastJob.current = { id, ...job };
+      setJobPlan(plan && { id, plan, placement: job.placement });
       setResume(null);
       setStartedAt(frozen?.reference ?? headRef);
       setShowPreview(true);
     } catch (e) { fail(e); }
-  }, [bridge, device, headRef, startAt, frozen]);
+  }, [bridge, device, headRef, startAt, frozen, plan]);
   // terminou: o próximo começa do começo. Parou no meio: guarda o ponto para oferecer a retomada
   const ended = machine.ended;
   useEffect(() => {
@@ -421,6 +426,15 @@ export default function App() {
     }
   }, [machine.status, machine.job, device]);
 
+  // Trabalho rodando: a cabeça de verdade, levada para cima da arte (ele pode rodar noutro canto da mesa)
+  const following = machine.job && jobPlan?.id === machine.job.id ? jobPlan : null;
+  const live: Live | null = useMemo(() => {
+    if (!following || !machine.job || !device) return null;
+    const p = machine.status?.mpos, off = placementOffset(following.plan.bounds, device, following.placement);
+    const at = p && !device.rotary?.enabled && typeof off !== "string" ? toProject({ x: p[0] - off.x, y: p[1] - off.y }, device) : null;
+    return { id: following.id, at, running: !machine.job.paused, part: machine.job.acked / Math.max(1, machine.job.total) };
+  }, [following, machine.job, machine.status, device]);
+
   // Onde o trabalho vai cair de fato (Start From), e a origem do usuário, em coordenadas do projeto.
   const jobBox: Bounds | null = useMemo(() => {
     if (!device || !plan?.bounds || placement.start_from === "absolute") return null;
@@ -547,7 +561,8 @@ export default function App() {
 
       <main className={`main${hasLeft ? "" : " one-col"}`} style={{ "--col-l": `${dock.left}px`, "--col-r": `${dock.right}px` } as CSSProperties}>
         {device ? (
-          <Workspace doc={st.doc} selection={st.selection} device={device} preview={plan} showPreview={showPreview} head={head} jobBox={jobBox} origin={originMark} tool={tool} sides={sides} onDrawn={() => setTool("select")} onNodesDone={() => setTool("select")} onNodesOpen={() => setTool("nodes")}
+          <Workspace doc={st.doc} selection={st.selection} device={device} preview={following?.plan ?? plan} showPreview={showPreview && (hasOutput || !!following)} head={head}
+            sim={{ live, finished: ended?.how === "done" ? ended.id : null, busy: !!machine.job, startBar: startBar || startAt > 0, onStartBar: () => { if (startBar || startAt > 0) setStartAt(0); setStartBar(!(startBar || startAt > 0)); } }} jobBox={jobBox} origin={originMark} tool={tool} sides={sides} onDrawn={() => setTool("select")} onNodesDone={() => setTool("select")} onNodesOpen={() => setTool("nodes")}
             onTextAt={(p) => setTextDialog({ at: p })} onEdit={(id) => (st.doc.shapes.find((s) => s.id === id)?.image ? setImageDialog(id) : setTextDialog({ id }))} dispatch={dispatch} onCursor={setCursor} />
         ) : <div className="workspace" />}
         {device && tool === "polygon" && <PolygonBar sides={sides} onChange={setSides} />}
@@ -557,7 +572,7 @@ export default function App() {
             <button type="button" className="btn ghost sm" onClick={() => setImportMsg([])}>Entendi</button>
           </div>
         )}
-        {device && showPreview && plan && hasOutput && !machine.job && <StartAtBar value={startAt} seconds={plan.est_seconds} onChange={setStartAt} />}
+        {device && showPreview && plan && hasOutput && !machine.job && (startBar || startAt > 0) && <StartAtBar value={startAt} seconds={plan.est_seconds} onChange={setStartAt} />}
         <Dock layout={layout} onChange={changeLayout} panels={panels} vw={vw} laser={device &&
             <LaserPanel
               device={device}

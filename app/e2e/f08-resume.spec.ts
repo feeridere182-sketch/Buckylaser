@@ -43,6 +43,8 @@ test.describe("F08 retomar e contorno", () => {
 
   test("F08-H20 escolher o ponto no preview; mexer no desenho volta ao começo", async ({ page }) => {
     await page.keyboard.press("Alt+p");
+    await expect(bar(page)).toBeHidden(); // só aparece a quem pede
+    await page.getByRole("button", { name: "Começar no meio…" }).click();
     await expect(bar(page).getByRole("status")).toHaveText("Trabalho inteiro.");
     const pct = bar(page).getByRole("textbox", { name: /^Ponto de começo/ });
     await pct.fill("40");

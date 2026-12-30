@@ -131,6 +131,23 @@ dl.stats dd { margin: 0; }
 .start-at { left: calc((100% - var(--dock-w)) / 2); max-width: calc(100% - var(--dock-w) - 2 * var(--space-4)); }
 .start-at input[type=range] { width: 180px; }
 
+/* ---------- simulação ---------- */
+.workspace .sim-trail { position: absolute; left: 0; top: 0; pointer-events: none; }
+.sim-head { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.sim-head::before { content: ""; position: absolute; left: -24px; top: -24px; width: 48px; height: 48px; border-radius: 50%; background: radial-gradient(circle, var(--color-beam), transparent 70%); opacity: 0; }
+.sim-head[data-on="true"]::before { opacity: .85; }
+.sim-head i { position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; background: var(--color-head); border: 2px solid var(--color-work-area); }
+.sim-bar { position: absolute; left: 96px; right: var(--space-5); bottom: var(--space-5); max-width: 760px; margin: 0 auto; display: grid; gap: var(--space-3); padding: var(--space-4) var(--space-5); background: var(--color-surface); border: var(--border-hair) solid var(--color-border); border-radius: var(--radius-md); font-size: var(--text-sm); }
+.sim-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); }
+.sim-row input[type=range] { flex: 1 1 120px; min-width: 80px; }
+.sim-clock { min-width: 12ch; text-align: right; }
+.sim-bar.small { right: auto; }
+.sim-speeds { display: flex; align-items: center; gap: var(--space-2); }
+.sim-bar .btn[aria-pressed="true"] { background: color-mix(in srgb, var(--color-accent) 20%, var(--color-surface)); border-color: var(--color-accent); }
+.sim-key { display: inline-flex; align-items: center; gap: var(--space-2); }
+.sim-key i { width: 22px; height: 0; border-top: 3px solid var(--color-preview-done); }
+.sim-key i[data-k="todo"] { border-top: 1.5px solid var(--color-preview-todo); }
+
 /* ---------- paleta ---------- */
 .palette { grid-row: 7; }
 .palette-row { display: flex; gap: var(--space-1); padding: var(--space-3) var(--space-4); background: var(--color-surface); border-top: var(--border-hair) solid var(--color-border); overflow-x: auto; }

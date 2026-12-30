@@ -34,6 +34,8 @@ pub enum Spurious {
 pub struct SimConfig {
     pub rx_buffer: usize,
     pub line_time: Duration,
+    /// Cada movimento leva o tempo que levaria na máquina (sem contar a aceleração), em vez de `line_time`.
+    pub real_time: bool,
     /// Linha (1-based, contando só linhas de GCode) em que o simulador dispara ALARM:1.
     pub alarm_at_line: Option<usize>,
     /// Comando falso, como o de um cabo com ruído: depois da linha n, uma pausa ou +50 % de potência.
@@ -42,7 +44,7 @@ pub struct SimConfig {
 
 impl Default for SimConfig {
     fn default() -> Self {
-        SimConfig { rx_buffer: DEFAULT_RX_BUFFER, line_time: Duration::from_millis(1), alarm_at_line: None, spurious_at_line: None }
+        SimConfig { rx_buffer: DEFAULT_RX_BUFFER, line_time: Duration::from_millis(1), real_time: false, alarm_at_line: None, spurious_at_line: None }
     }
 }
 
@@ -98,6 +100,33 @@ enum St {
     Alarm,
 }
 
+/// Velocidade dos deslocamentos G0 no tempo de verdade, a mesma que o `$$` informa.
+const RAPID_MM_S: f64 = 100.0;
+
+/// Um movimento em andamento, no tempo de verdade.
+struct Glide {
+    from: [f64; 2],
+    to: [f64; 2],
+    seconds: f64,
+    done: f64,
+    jog: bool,
+    /// O que responder ao chegar.
+    reply: String,
+}
+
+/// Monta linhas a partir do buffer (o GRBL processa uma linha por vez,
+/// mas o espaço só é liberado quando a linha sai do buffer de recepção).
+fn next_line(rx: &mut VecDeque<u8>, partial: &mut String, lines: &mut VecDeque<String>) {
+    while let Some(b) = rx.pop_front() {
+        if b == b'\n' {
+            lines.push_back(std::mem::take(partial));
+            break;
+        } else if b != b'\r' {
+            partial.push(b as char);
+        }
+    }
+}
+
 fn run_sim(cfg: SimConfig, input: Receiver<u8>, out: Sender<Vec<u8>>, log: Arc<Mutex<SimLog>>) {
     let send = |s: &str| {
         let _ = out.send(s.as_bytes().to_vec());
@@ -113,6 +142,9 @@ fn run_sim(cfg: SimConfig, input: Receiver<u8>, out: Sender<Vec<u8>>, log: Arc<M
     let mut power_ov = 100u32;
     let mut spurious = cfg.spurious_at_line;
     let mut next_exec = Instant::now();
+    let mut glide: Option<Glide> = None;
+    let mut feed_mm_min = 1000.0f64;
+    let mut last = Instant::now();
 
     loop {
         // Bytes que chegaram
@@ -129,6 +161,7 @@ fn run_sim(cfg: SimConfig, input: Receiver<u8>, out: Sender<Vec<u8>>, log: Arc<M
             match b {
                 RT_STATUS => {
                     let name = match state {
+                        St::Idle if glide.as_ref().is_some_and(|g| g.jog) => "Jog",
                         St::Idle => "Idle",
                         St::Run => "Run",
                         St::Hold => "Hold:0",
@@ -147,6 +180,7 @@ fn run_sim(cfg: SimConfig, input: Receiver<u8>, out: Sender<Vec<u8>>, log: Arc<M
                     }
                 }
                 RT_RESET => {
+                    glide = None;
                     rx.clear();
                     lines.clear();
                     partial.clear();
@@ -165,7 +199,22 @@ fn run_sim(cfg: SimConfig, input: Receiver<u8>, out: Sender<Vec<u8>>, log: Arc<M
                         send("[MSG:'$H'|'$X' to unlock]\r\n");
                     }
                 }
-                RT_JOG_CANCEL => {}
+                RT_JOG_CANCEL => {
+                    if glide.as_ref().is_some_and(|g| g.jog) {
+                        glide = None;
+                        while rx.contains(&b'\n') {
+                            next_line(&mut rx, &mut partial, &mut lines);
+                        }
+                        // os movimentos manuais que estavam na fila também não acontecem mais
+                        lines.retain(|l| {
+                            let jog = l.trim().to_uppercase().starts_with("$J=");
+                            if jog {
+                                send("ok\r\n");
+                            }
+                            !jog
+                        });
+                    }
+                }
                 b if RT_OVERRIDES_RESET.contains(&b) => power_ov = 100,
                 _ => {
                     rx.push_back(b);
@@ -178,17 +227,53 @@ fn run_sim(cfg: SimConfig, input: Receiver<u8>, out: Sender<Vec<u8>>, log: Arc<M
                 }
             }
         }
-        // Monta linhas a partir do buffer (o GRBL processa uma linha por vez,
-        // mas o espaço só é liberado quando a linha sai do buffer de recepção).
-        if lines.is_empty() {
-            while let Some(b) = rx.pop_front() {
-                if b == b'\n' {
-                    lines.push_back(std::mem::take(&mut partial));
-                    break;
-                } else if b != b'\r' {
-                    partial.push(b as char);
+        if cfg.real_time {
+            let mut budget = last.elapsed().as_secs_f64();
+            last = Instant::now();
+            while budget > 0.0 && state != St::Hold {
+                if let Some(g) = &mut glide {
+                    let step = budget.min(g.seconds - g.done);
+                    budget -= step;
+                    g.done += step;
+                    if g.done < g.seconds - 1e-9 {
+                        let k = g.done / g.seconds;
+                        pos = [0, 1].map(|i| g.from[i] + (g.to[i] - g.from[i]) * k);
+                        break;
+                    }
+                    pos = g.to;
+                    send(&g.reply);
+                    glide = None;
+                } else {
+                    if lines.is_empty() {
+                        next_line(&mut rx, &mut partial, &mut lines);
+                    }
+                    let Some(line) = lines.pop_front() else { break };
+                    let t = line.trim().to_uppercase();
+                    let from = pos;
+                    let reply = execute(&t, &mut state, &mut pos, &mut laser_m3, &mut gcode_lines, &cfg, &log);
+                    if let Some(f) = t.split_whitespace().find_map(|w| w.strip_prefix('F')?.parse::<f64>().ok()).filter(|f| *f > 0.0) {
+                        feed_mm_min = f;
+                    }
+                    let mm = (pos[0] - from[0]).hypot(pos[1] - from[1]);
+                    if mm > 0.0 && t != "$H" {
+                        let speed = if t.split_whitespace().any(|w| w == "G0") { RAPID_MM_S } else { feed_mm_min / 60.0 };
+                        let jog = t.starts_with("$J=");
+                        // no movimento manual, o GRBL responde na hora e anda depois
+                        let reply = if jog { send(&reply); String::new() } else { reply };
+                        glide = Some(Glide { from, to: pos, seconds: mm / speed, done: 0.0, jog, reply });
+                        pos = from;
+                        continue;
+                    }
+                    send(&reply);
+                }
+                if state == St::Run && glide.is_none() && lines.is_empty() && rx.is_empty() {
+                    state = St::Idle;
                 }
             }
+            continue;
+        }
+        if lines.is_empty() {
+            next_line(&mut rx, &mut partial, &mut lines);
         }
         // Executa uma linha quando chega a hora
         if state != St::Hold && !lines.is_empty() && Instant::now() >= next_exec {
